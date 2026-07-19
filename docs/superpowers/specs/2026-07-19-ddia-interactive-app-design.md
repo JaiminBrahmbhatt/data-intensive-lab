@@ -27,6 +27,13 @@ concurrent writes) — not just "leaders replicate to followers."
 All written content is original explanation authored for this app, not copied text
 from the book.
 
+**Depth bar:** every subsection listed in the chapter table below gets its own
+labeled section on the page with a full explanation (mechanism, why it matters,
+trade-offs, and a concrete example) — not a single summary sentence. A chapter page
+reads like a thorough technical article, roughly 1,500-2,500 words of prose across
+its subsections, before the quiz and flashcards. Reviewers should be able to check
+off every subsection in the table against a corresponding heading on the page.
+
 ## Architecture
 
 - **Framework:** Next.js 14 (App Router), TypeScript, Tailwind CSS
