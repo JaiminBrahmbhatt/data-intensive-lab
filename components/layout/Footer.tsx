@@ -3,14 +3,14 @@ const BOOK_PDF_URL =
 
 export function Footer() {
   return (
-    <footer className="border-t border-neutral-800 py-6 text-sm text-neutral-400">
+    <footer className="border-t border-neutral-200 dark:border-neutral-800 py-6 text-sm text-neutral-600 dark:text-neutral-400">
       <div className="max-w-5xl mx-auto px-4 flex justify-between">
         <span>data-intensive-lab</span>
         <a
           href={BOOK_PDF_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline hover:text-neutral-200"
+          className="underline hover:text-neutral-900 dark:hover:text-neutral-200"
         >
           Read the book (external PDF)
         </a>
