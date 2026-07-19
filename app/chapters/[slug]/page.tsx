@@ -19,7 +19,7 @@ export default async function ChapterPage({
   );
 
   return (
-    <article className="prose prose-invert max-w-3xl mx-auto py-12">
+    <article className="prose dark:prose-invert max-w-3xl mx-auto py-12">
       <h1>
         Chapter {chapter.number}: {chapter.title}
       </h1>
