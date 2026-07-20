@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { percentile } from "./load-logic";
+import { percentile, buildHistogram } from "./load-logic";
 
 const TICK_MS = 300;
 const BUCKET_COUNT = 15;
@@ -25,29 +25,6 @@ function generateLatencySample(
     sample.push(Math.max(1, Math.round(latency)));
   }
   return sample.sort((a, b) => a - b);
-}
-
-function buildHistogram(sorted: number[], bucketCount: number) {
-  if (sorted.length === 0) return { buckets: [], min: 0, max: 0 };
-  const min = sorted[0];
-  const max = sorted[sorted.length - 1];
-  const span = Math.max(1, max - min);
-  const bucketWidth = span / bucketCount;
-  const counts = new Array(bucketCount).fill(0);
-  for (const value of sorted) {
-    const idx = Math.min(
-      bucketCount - 1,
-      Math.floor((value - min) / bucketWidth)
-    );
-    counts[idx]++;
-  }
-  const maxCount = Math.max(...counts);
-  const buckets = counts.map((count, i) => ({
-    rangeStart: Math.round(min + i * bucketWidth),
-    count,
-    heightPct: maxCount === 0 ? 0 : (count / maxCount) * 100,
-  }));
-  return { buckets, min, max };
 }
 
 export function LoadSimulator() {
@@ -139,7 +116,7 @@ export function LoadSimulator() {
           {histogram.buckets.map((bucket, i) => (
             <div
               key={i}
-              title={`${bucket.rangeStart}ms: ${bucket.count} requests`}
+              title={`${bucket.bucketStart}-${bucket.bucketEnd}ms: ${bucket.count} requests`}
               className="flex-1 bg-orange-600 dark:bg-orange-500 rounded-t"
               style={{ height: `${Math.max(2, bucket.heightPct)}%` }}
             />
