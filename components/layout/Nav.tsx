@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { chapters } from "@/content/chapters";
+import { SignInButton } from "@/components/auth/SignInButton";
 
 export function Nav() {
   return (
@@ -8,9 +9,12 @@ export function Nav() {
         <Link href="/" className="font-semibold">
           data-intensive-lab
         </Link>
-        <span className="text-sm text-neutral-600 dark:text-neutral-400">
-          {chapters.length} chapters
-        </span>
+        <div className="flex items-center gap-4">
+          <span className="text-sm text-neutral-600 dark:text-neutral-400">
+            {chapters.length} chapters
+          </span>
+          <SignInButton />
+        </div>
       </div>
     </nav>
   );
