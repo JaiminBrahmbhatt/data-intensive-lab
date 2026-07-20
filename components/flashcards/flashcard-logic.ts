@@ -11,8 +11,7 @@ export type ReviewState = {
 
 export function orderBySpacedReview(
   cards: Flashcard[],
-  reviews: ReviewState[],
-  now: Date
+  reviews: ReviewState[]
 ): Flashcard[] {
   const reviewedAt = new Map(reviews.map((r) => [r.cardId, r.lastReviewedAt]));
 

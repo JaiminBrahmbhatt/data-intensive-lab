@@ -14,7 +14,7 @@ export function FlashcardDeck({
   reviews: ReviewState[];
   onReview?: (cardId: string) => void;
 }) {
-  const ordered = orderBySpacedReview(cards, reviews, new Date());
+  const [ordered] = useState(() => orderBySpacedReview(cards, reviews));
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const current = ordered[index];

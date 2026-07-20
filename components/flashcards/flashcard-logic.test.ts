@@ -12,8 +12,8 @@ describe("orderBySpacedReview", () => {
     const reviews: ReviewState[] = [
       { cardId: "b", lastReviewedAt: "2026-07-01T00:00:00Z" },
     ];
-    const ordered = orderBySpacedReview(cards, reviews, new Date("2026-07-19"));
-    expect(ordered[0].id).not.toBe("b");
+    const ordered = orderBySpacedReview(cards, reviews);
+    expect(ordered.map((c) => c.id)).toEqual(["a", "c", "b"]);
   });
 
   it("orders reviewed cards oldest-review-first", () => {
@@ -22,7 +22,16 @@ describe("orderBySpacedReview", () => {
       { cardId: "b", lastReviewedAt: "2026-07-01T00:00:00Z" },
       { cardId: "c", lastReviewedAt: "2026-07-15T00:00:00Z" },
     ];
-    const ordered = orderBySpacedReview(cards, reviews, new Date("2026-07-19"));
+    const ordered = orderBySpacedReview(cards, reviews);
     expect(ordered.map((c) => c.id)).toEqual(["b", "a", "c"]);
+  });
+
+  it("returns an empty array for an empty deck", () => {
+    expect(orderBySpacedReview([], [])).toEqual([]);
+  });
+
+  it("keeps a stable relative order for two never-reviewed cards", () => {
+    const ordered = orderBySpacedReview(cards, []);
+    expect(ordered.map((c) => c.id)).toEqual(["a", "b", "c"]);
   });
 });
