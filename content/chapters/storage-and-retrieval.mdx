@@ -193,30 +193,32 @@ rather than one engine serving both equally well.
 
 **Stars and snowflakes.** Data warehouses commonly organize data using a
 star schema. At the center sits a fact table, with one row for every event
-being tracked — one row per sale, say — where most columns are foreign
-keys pointing to other tables, plus a small number of numeric measures for
-that event, like quantity and price. Around the fact table sit dimension
-tables, each describing one of those foreign keys in more detail: a
-`dim_product` table with a product's name, category, and brand; a
-`dim_date` table with a date's day of week and whether it fell on a
-holiday; a `dim_store` table with a store's location and region. Drawn
-with the fact table in the middle and dimension tables radiating outward,
-the layout looks roughly like a star, which is where the name comes from.
-A snowflake schema takes the idea further by normalizing the dimension
-tables themselves — splitting `dim_product` into `dim_product` and a
-separate `dim_brand` table it references, for instance — which reduces
-redundancy but adds more joins per query and more tables to track. Star
-schemas are far more common in practice, because the extra normalization
-mostly saves a small amount of storage on dimension tables (usually tiny
-compared to the fact table) while making almost every analytic query
-noticeably more complex to write and slower to run.
+being tracked — one row per completed ride, say, in a ride-hailing
+company's trip records — where most columns are foreign keys pointing to
+other tables, plus a small number of numeric measures for that event, like
+distance and fare. Around the fact table sit dimension tables, each
+describing one of those foreign keys in more detail: a `dim_driver` table
+with a driver's name, join date, and rating; a `dim_date` table with a
+date's day of week and whether it fell on a holiday; a `dim_city` table
+with a city's name and region. Drawn with the fact table in the middle and
+dimension tables radiating outward, the layout looks roughly like a star,
+which is where the name comes from. A snowflake schema takes the idea
+further by normalizing the dimension tables themselves — splitting
+`dim_driver` into `dim_driver` and a separate `dim_vehicle_type` table it
+references, holding attributes like seating capacity and vehicle class
+that are shared by many drivers driving the same class of car, for
+instance — which reduces redundancy but adds more joins per query and more
+tables to track. Star schemas are far more common in practice, because the
+extra normalization mostly saves a small amount of storage on dimension
+tables (usually tiny compared to the fact table) while making almost
+every analytic query noticeably more complex to write and slower to run.
 
 ## Column-Oriented Storage
 
 **Why columns instead of rows.** A typical analytic query on a fact table
 with dozens of columns might only ever touch three or four of them — say,
-computing total revenue by store, which needs only the store foreign key
-and the price measure, ignoring every other column. Row-oriented storage,
+computing total fare revenue by city, which needs only the city foreign
+key and the fare measure, ignoring every other column. Row-oriented storage,
 where all the columns of one row are stored contiguously, forces that
 query to load complete rows off disk just to extract the few columns it
 needs, wasting most of the I/O on data it will immediately discard.
@@ -230,19 +232,19 @@ cleverer algorithm, just far less data read off disk per query.
 **Compression.** Storing a column's values contiguously also makes them
 much more compressible than a row's worth of mixed-type data, because a
 single column tends to have far less variety than a whole row. A
-`dim_store.region` column with only a handful of distinct regions
-repeated across millions of fact rows is a good candidate for bitmap
-encoding: for each distinct value, keep a bitmap with one bit per row, set
-wherever that value occurs, so a filter on one region (or several,
-combined with a boolean OR) can be answered with fast bitwise operations
-instead of scanning and comparing every value. If the data is sorted by
+`dim_city.region` column with only a handful of distinct regions repeated
+across millions of trip rows is a good candidate for bitmap encoding: for
+each distinct value, keep a bitmap with one bit per row, set wherever that
+value occurs, so a filter on one region (or several, combined with a
+boolean OR) can be answered with fast bitwise operations instead of
+scanning and comparing every value. If the data is sorted by
 that column, the bitmaps compress further still, since a sorted column
 produces long unbroken runs of 0s and 1s that run-length encoding shrinks
 dramatically — millions of individual bits collapsing into a short list of
 "run of N zeros, then a run of M ones."
 
 **Sort order.** A column store doesn't strictly need its rows sorted, but
-choosing a sort order — say, by date then by product — pays off twice
+choosing a sort order — say, by date then by city — pays off twice
 over: it improves compression further, since columns correlated with the
 sort key end up with longer repeated runs, and it speeds up range queries
 on the sort key, since rows for a given date range end up contiguous
@@ -266,15 +268,16 @@ and efficient reads, at the cost of the same kind of background merge
 work an LSM-tree does.
 
 **Aggregation.** Many analytic queries repeat the same aggregate
-computation over and over with only the filters changing — total revenue
-by region this month, this quarter, this year. Rather than rescanning raw
-fact rows for every one of those queries, a column store can precompute
-and cache the aggregate result across common combinations of dimensions,
-sometimes called a materialized view or a data cube — for instance, one
-pre-summing revenue by every combination of region, product category, and
-month. Reading a precomputed aggregate is far cheaper than recomputing it
-from scratch, at the cost of extra storage and the complexity of keeping
-it updated (or accepting it'll be slightly stale) as new rows arrive.
+computation over and over with only the filters changing — total fare
+revenue by region this month, this quarter, this year. Rather than
+rescanning raw fact rows for every one of those queries, a column store
+can precompute and cache the aggregate result across common combinations
+of dimensions, sometimes called a materialized view or a data cube — for
+instance, one pre-summing fare revenue by every combination of region,
+vehicle type, and month. Reading a precomputed aggregate is far cheaper
+than recomputing it from scratch, at the cost of extra storage and the
+complexity of keeping it updated (or accepting it'll be slightly stale) as
+new rows arrive.
 
 ## Check Your Understanding
 
