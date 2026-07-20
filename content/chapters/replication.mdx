@@ -189,22 +189,24 @@ often by tracking the log position of the user's last write and requiring
 the serving replica to be at least that far along.
 
 **Monotonic reads** address a different, subtler symptom: without this
-guarantee, a user could read from a fast follower and see a fresh comment,
-refresh the page, get routed to a slower follower, and see the comment
-disappear — time appears to move backward from their perspective. A simple
-way to provide monotonic reads is to make sure a given user always reads
-from the same replica (for example, by hashing their session to a replica),
-so their view of the data only ever moves forward.
+guarantee, a user could read from a fast follower, see a fresh value, then
+get routed to a slower follower on the next request and see an older value
+instead — time appears to move backward from their perspective. A simple
+fix is to make sure a given user always reads from the same replica (for
+example, by hashing their session to a replica), so their view only ever
+moves forward.
 
 **Consistent prefix reads** guarantee that causally related writes are seen
-in the order they actually happened. A classic example is a two-message
-exchange: if someone asks "are you free tonight?" and gets the reply "yes!",
-a reader who sees the answer must also see the question — never the answer
-first, out of context, with the question missing or arriving later. This
-becomes a real risk in partitioned or sharded systems, where different parts
-of a causally related sequence of writes might replicate through different
-paths at different speeds unless the system takes care to preserve causal
-order.
+in the order they actually happened. Picture a code review tool: a developer
+pushes a new diff revision, and moments later a teammate marks it
+"approved" — a write that only makes sense once the revision it refers to
+exists. If a third teammate's page loads from a follower that has replicated
+the approval but not yet the revision itself, they see an "approved" label
+attached to outdated or missing code, which is actively misleading rather
+than just stale. This is a real risk in partitioned or sharded systems,
+where different parts of a causally related sequence of writes can
+replicate through different paths at different speeds unless the system
+takes care to preserve causal order.
 
 ## Multi-Leader Replication
 
@@ -220,22 +222,22 @@ region staying up.
 to accept writes, with each leader asynchronously replicating its writes to
 every other leader. Typical use cases include multi-datacenter deployments
 (each datacenter has a local leader so writes are fast and survive a
-datacenter-level outage), and offline-first applications (a calendar app on
-your phone acts as its own leader while offline, buffering local writes and
-replicating them once connectivity returns — collaborative note-taking apps
-and version control systems like Git follow a similar spirit).
+datacenter-level outage), and connectivity-constrained deployments — think
+of a retail chain where each store's point-of-sale register acts as its own
+local leader, ringing up sales even when the store's connection to head
+office drops, then replicating that backlog to the central system and every
+other store once connectivity returns.
 
 The problem multi-leader replication introduces is **write conflicts**. If
-two users, connected to two different leaders, both rename the same shared
-document at nearly the same moment, both writes succeed locally and
-independently before either leader learns about the other's change. Once the
-leaders exchange logs, they discover two different values for the same
-field with no obvious way to know which one should win. Resolution
-strategies range from simple (last-write-wins, using timestamps to pick a
-survivor, which quietly discards the loser's write) to more careful
-approaches (merging both changes, prompting the user to choose, or applying
-custom application-specific merge logic, as collaborative editors often do
-for structured text).
+two regional managers, connected to two different leaders, both change the
+listed price of the same product at nearly the same moment, both writes
+succeed locally before either leader learns about the other's change. Once
+the leaders exchange logs, they find two different prices with no obvious
+way to know which should win. Resolution strategies range from simple
+(last-write-wins by timestamp, which quietly discards the loser's write) to
+more careful approaches (flagging the conflict for a human, or applying a
+domain rule such as "the lower price wins" so the system decides
+automatically without silently dropping either update).
 
 The way leaders are wired together — the **replication topology** — also
 matters. In a circular or star topology, writes pass through a small number
