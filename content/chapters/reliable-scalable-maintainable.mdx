@@ -166,11 +166,14 @@ far longer than it suggests. This is why response times are usually
 reported as **percentiles** instead: the p50 (median) is the response time
 below which half of requests complete, p95 means 95% of requests were at
 least that fast, and p99 or even p999 describe the slowest 1% or 0.1% — the
-tail. The tail matters disproportionately because the users hitting it are
-often not a random, ignorable slice; they may be the users with the most
-data, the heaviest usage, or the most complex requests, which frequently
-correlates with being the most valuable customers to keep happy. Tail
-latency also compounds in an easy-to-underestimate way: when a single
+tail. The tail matters disproportionately because "rare" and "ignorable"
+stop meaning the same thing once a system handles real volume: a service
+answering a few million requests a day still delivers a p99-level slow
+response to tens of thousands of visits every single day, as predictably as
+the traffic itself, even though any single slow response looked like a
+one-off fluke in isolation. Averaging the tail away means quietly accepting
+that a steady, recurring share of real visits will have a bad experience.
+Tail latency also compounds in an easy-to-underestimate way: when a single
 request has to wait on several backend calls — say, a product page that
 calls an inventory service, a recommendations service, and a reviews
 service before it can render — the overall response is only as fast as the
