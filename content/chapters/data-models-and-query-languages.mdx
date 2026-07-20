@@ -1,0 +1,256 @@
+import { DataModelToggle } from "@/components/visualizations/DataModelToggle";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { dataModelsAndQueryLanguagesQuizQuestions } from "./data-models-and-query-languages.quiz";
+import { dataModelsAndQueryLanguagesFlashcards } from "./data-models-and-query-languages.cards";
+
+Every data system is built on a **data model**: a way of describing what the
+data looks like and how different pieces of it relate to each other. This
+choice is one of the most consequential a team makes, because it shapes
+everything layered on top of it — which queries are natural to write, which
+are awkward, how easy it is to change the shape of the data later, and even
+how a database can be scaled across machines. This chapter compares the two
+data models most application developers choose between day to day —
+relational and document — along with the query languages that go with them,
+and then looks at a third family, graph-like models, built for data whose
+defining feature is how densely its pieces connect to one another.
+
+## Relational Model vs. Document Model
+
+**The birth of NoSQL.** For a long time, the relational model — data
+organized into tables of rows with a fixed set of columns, related to each
+other through foreign keys — was close to the default choice for any
+application backed by a database. Starting in the late 2000s, a wave of
+alternative databases collectively nicknamed "NoSQL" started gaining
+traction, driven by a few overlapping pressures: some teams needed to handle
+far more data or traffic than a single relational server could comfortably
+serve, and wanted a system designed from the ground up to spread load across
+many machines; some wanted access patterns that a general-purpose relational
+engine wasn't specialized for, like storing loosely structured, deeply
+nested records without translating them into rows first; and some were
+simply frustrated by how rigid a relational schema felt when the shape of
+their data was still changing week to week. No single one of these
+motivations applies to every application, which is why relational and
+non-relational systems have settled into coexistence rather than one
+replacing the other — the right choice depends on the shape of the data and
+how it's going to be accessed, not on which model is newer.
+
+**The object-relational mismatch.** Application code is usually written
+against objects: a value with a name, a list of related values nested
+inside it, maybe a reference to another object entirely. Relational storage
+has none of that — it stores flat rows in tables, with no native concept of
+nesting. Translating between the two is called the object-relational
+mismatch, and it's a real, recurring cost. Picture a recipe with a title, a
+serving size, and a list of ingredients, each with its own quantity and
+unit. As an in-memory object, that's naturally one nested structure. Stored
+relationally, it has to be split apart: a row for the recipe itself, and a
+separate row for each ingredient it uses, linked back to the recipe by a
+foreign key. Object-relational mapping (ORM) libraries exist specifically to
+automate this translation, converting rows back into objects and objects
+back into rows, but the translation logic doesn't disappear — it just moves
+into a library, and that library's behavior around lazy loading, caching,
+and how nested writes get split into multiple statements is often something
+a developer eventually has to understand in detail anyway. A document model
+sidesteps the mismatch for data shaped like this: if a JSON-like document
+can hold the recipe and its ingredient list as one nested value, no
+splitting or reassembly is required to read or write the whole thing.
+
+**Many-to-one and many-to-many relationships.** The trouble is that not
+every piece of related data is uniquely owned by one parent record. Suppose
+the ingredient "cumin" is used by many different recipes. Duplicating the
+full ingredient record — its name, and whatever other attributes it might
+carry — inside every recipe document that uses it means an update to that
+shared data (say, a corrected spelling) has to be found and repeated
+everywhere it was copied, and a single missed copy leaves the data
+inconsistent. This is a many-to-one relationship: many recipes point at one
+shared ingredient. The relational answer is normalization — store the
+ingredient once, in its own table, and reference it by ID from anywhere it's
+used — and a similar problem shows up for many-to-many relationships, where
+records on both sides can relate to several records on the other side (many
+recipes use many shared ingredients, and a join table records which recipe
+uses which ingredient, and how much). Document databases can reference
+another document by ID instead of embedding it, avoiding the duplication,
+but at that point a read that needs the referenced data back requires a
+second lookup — the database usually can't do the equivalent of a join
+efficiently inside a single query the way a relational database can. The
+toggle below shows one small example — a recipe, its author, and its
+ingredients, one of which ("cumin") is shared by a second recipe — rendered
+as normalized relational tables, a single nested document, and a graph, so
+the tradeoff is visible directly rather than just described.
+
+<DataModelToggle />
+
+**Are document databases repeating history?** This tension is not new.
+Decades before the relational model existed, hierarchical databases
+represented records as trees, with each record having one parent and
+possibly many children — convenient for one-to-many data, much like a
+document's nested arrays are today, and awkward for anything that didn't
+fit a tree shape. Network databases generalized this by letting a record
+have multiple parents, handling many-to-many relationships but requiring
+application code to navigate the data by following explicit links from
+record to record, one step at a time, rather than describing the desired
+result and letting the system figure out how to fetch it. Part of what made
+the relational model such a significant shift was replacing that manual,
+pointer-following navigation with declarative queries — the database's
+query planner, not the application, decided how to actually get from the
+question to the answer, and could change that strategy later (say, by using
+a different index) without every piece of application code needing to
+change with it. Modern document databases don't force manual navigation the
+way those older systems did, and they typically do support declarative
+querying, but they share the older models' tree-shaped, denormalized
+instinct, and inherit some of the same friction once relationships stop
+being simple trees.
+
+**Relational versus document today.** Neither model is a strict upgrade
+over the other; they fit different shapes of data well. A document model
+tends to fit best when a record is naturally self-contained — read and
+written as a whole, without depending heavily on records outside it, the
+way one recipe with its own ingredient list is typically fetched as one
+unit for one recipe page. A relational model tends to fit best when data is
+richly interconnected, when many-to-many relationships are common and need
+to be queried flexibly from multiple directions, or when an application
+needs strong guarantees about several related records changing together
+correctly, since relational databases have historically had more mature
+support for multi-record transactions. Many real systems end up using both:
+a relational store for the interconnected, transactional core of the data,
+and a document store for logs, content, or configuration that is naturally
+self-contained — the choice is made per use case, not once for the whole
+application.
+
+## Query Languages for Data
+
+**Declarative queries on the web.** A useful way to feel the difference
+between declarative and imperative query styles doesn't even require a
+database — it shows up in a browser. Selecting every list item with a
+particular class using a CSS selector is declarative: the rule states which
+elements should match, and the browser's rendering engine decides how to
+walk the page's structure to find them, using whatever internal strategy is
+fastest, without the page's author needing to know or care what that
+strategy is. The imperative alternative — walking the page's structure by
+hand in JavaScript, checking each node's tag and attributes one at a time —
+gets the same result, but ties the code to one specific way of getting
+there, and re-optimizing that traversal later means rewriting the code that
+does it. SQL offers the same advantage over hand-written, step-by-step data
+access: a query states which rows are wanted, and the database's optimizer
+is free to change how it finds them — switching which index to use, or
+changing the order tables are joined in — as the data grows or the
+statistics about it change, without the query itself being rewritten. That
+freedom to change execution strategy without touching the caller's
+code is also what makes it practical for a database to run parts of a
+declarative query in parallel across multiple cores or machines: since the
+query doesn't dictate a specific sequence of steps, the engine has room to
+split the work.
+
+**MapReduce querying.** Between fully declarative queries and fully
+imperative code sits MapReduce, a querying approach adopted by some
+databases (and popularized by distributed batch-processing frameworks) that
+asks the caller to supply two functions: a map function that is run once
+per record and can emit zero or more key-value pairs, and a reduce function
+that takes all the values emitted under the same key and combines them.
+Computing the total quantity of each ingredient used across every recipe in
+a large collection, for instance, could be expressed as a map function that
+emits one (ingredient name, quantity) pair per ingredient line in each
+recipe, and a reduce function that sums the quantities emitted under each
+ingredient name. This is more flexible than plain SQL for logic that's
+awkward to express as a single query, because map and reduce can contain
+arbitrary code, and it can be distributed across many machines by running
+map on different partitions of the data in parallel. The cost is that even
+a filter as simple as "recipes with more than five ingredients" needs two
+coordinated functions instead of one short declarative clause, it's easier
+to introduce bugs into free-form code than into a query the database
+already knows how to validate, and because the logic inside map and reduce
+is opaque to the database, there's much less for a query optimizer to
+work with — it can't rewrite or reorder operations it can't see inside of.
+That combination of extra ceremony and lost optimization opportunity is
+part of why many systems that once offered MapReduce as their primary query
+interface have since added, or switched to, more declarative aggregation
+languages on top of the same underlying execution model.
+
+## Graph-like Data Models
+
+**Property graphs.** When the data itself is mostly *about* the connections
+between things — and those connections vary a lot in shape, rather than
+following a small number of fixed relationship types — both the relational
+and document models start to strain, and a graph model tends to fit
+better. In the property graph model, data is represented as vertices
+(nodes) and edges (relationships) between them, where each vertex and each
+edge can carry its own set of arbitrary key-value properties, and each edge
+additionally has a direction and a label describing what kind of
+relationship it represents. Reusing the earlier recipe example: an author
+vertex, a recipe vertex, and an ingredient vertex can be connected by a
+`WRITTEN_BY` edge and several `USES` edges, and each `USES` edge can carry
+its own quantity and unit as properties rather than forcing that detail
+into either vertex. Nothing about the model requires every vertex or edge
+to look alike, which makes it comfortable for data where the relationships
+themselves are varied and evolving, unlike a relational schema where adding
+a new kind of relationship usually means adding a new table or column.
+
+**Cypher.** Cypher is a declarative query language designed for property
+graphs, built around a distinctive idea: a query looks like a small
+drawing of the pattern you're looking for, using an ASCII-art-like syntax
+where parentheses represent vertices and arrows represent edges. A query
+to find every ingredient used in a recipe written by a particular author
+might look roughly like
+`MATCH (a:Author {name: "Priya Nair"})<-[:WRITTEN_BY]-(r:Recipe)-[:USES]->(i:Ingredient) RETURN i.name`,
+which reads almost like the sentence describing the relationship it's
+matching. As with SQL, the query states the pattern to match, not the
+procedure for finding it — the database engine decides how to actually
+search the graph, for instance by starting from whichever vertex is
+cheapest to look up first.
+
+**Graph queries in SQL.** A relational database can store the same
+vertices and edges as ordinary tables — one table of vertices, one table of
+edges referencing two vertex IDs — but querying variable-length paths
+through that data is considerably more awkward than in a language built for
+graphs. Finding "everything reachable within some number of hops" requires
+a recursive query, typically written as a recursive common table expression
+(`WITH RECURSIVE` in standard SQL): one starting query for the direct
+connections, and a repeating step that follows one more edge each time it
+runs, until no new vertices are found. This works, and modern SQL engines
+optimize it reasonably well, but each traversal has to be spelled out
+explicitly as a recursive query rather than expressed as a short pattern,
+and queries that branch out in several directions at once get long and
+hard to follow quickly.
+
+**Triple-stores and SPARQL.** A triple-store takes uniformity a step
+further than the property graph model: instead of vertices and edges each
+carrying their own bundle of properties, every fact in the database —
+including what would otherwise be a vertex's own attribute — is broken down
+into a triple of (subject, predicate, object), such as (this recipe,
+has-title, "Spiced Lentil Soup") or (this recipe, uses, that ingredient).
+This grew out of the semantic web effort to represent facts about anything
+in one consistent format that different systems could share and combine.
+SPARQL is the declarative query language built for triple-stores, and its
+pattern-matching style is conceptually similar to Cypher's — a query
+describes a pattern of triples to find, with variables standing in for the
+subjects, predicates, or objects that should be returned — but working
+directly at the level of individual triples rather than richer vertices and
+edges, which makes SPARQL queries more verbose for data that a property
+graph could express more compactly.
+
+**Datalog.** Datalog takes a different, rule-based approach to querying
+connected data, and it's old enough to predate every language discussed so
+far in this section — it was developed as a query language for the
+relational model in the 1980s, and its recursive rules are what make it a
+natural fit for graph-shaped traversals too. A Datalog program is built
+from small logical rules, and rules are allowed to refer to other rules,
+including themselves. The standard illustration is a family-tree query:
+given a base fact like `parent(alice, bob)`, a rule
+`ancestor(X, Y) :- parent(X, Y)` says a parent is an ancestor, and a second
+rule `ancestor(X, Y) :- parent(X, Z), ancestor(Z, Y)` says that if X is a
+parent of some Z who is themselves an ancestor of Y, then X is an ancestor
+of Y too — a rule referring to itself to reach arbitrarily many generations
+back. That same self-referential pattern generalizes to any transitive
+relationship over a graph — for instance, computing every ingredient
+reachable through a chain of "used in a variant of" relationships between
+recipes — without the query needing to know in advance how many steps that
+chain will take, which is precisely the kind of query that's most awkward
+to express as a fixed-depth SQL join.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="data-models-and-query-languages" questions={dataModelsAndQueryLanguagesQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="data-models-and-query-languages" cards={dataModelsAndQueryLanguagesFlashcards} reviews={[]} />
