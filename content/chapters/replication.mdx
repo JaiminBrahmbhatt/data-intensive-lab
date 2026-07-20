@@ -1,0 +1,293 @@
+import { ReplicationSimulator } from "@/components/visualizations/ReplicationSimulator";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { replicationQuizQuestions } from "./replication.quiz";
+import { replicationFlashcards } from "./replication.cards";
+
+Replication means keeping a copy of the same data on more than one machine. At
+first glance this sounds like a solved problem — just copy the bytes elsewhere
+— but the moment a system keeps accepting writes while those copies exist, a
+whole family of hard questions shows up: which copy gets to accept a write
+first, how quickly the other copies find out about it, what happens when a
+copy falls behind or disappears entirely, and what a client is allowed to
+assume about what it reads back. This chapter works through the main
+architectures for replication and the consistency problems they create.
+
+## Leaders and Followers
+
+The most common way to replicate a dataset is to designate one replica as the
+**leader** (sometimes called the primary or master) and treat every other
+replica as a **follower** (replica, secondary, or slave, depending on the
+system). Clients that want to change data send their writes to the leader.
+The leader applies the write locally and then records it in a stream of
+changes — the **replication log** — that every follower consumes in order.
+Each follower applies the changes from that log to its own copy of the data,
+so over time it converges toward the same state as the leader. Reads, by
+contrast, can usually be served by the leader or by any follower, which is
+the main reason people bother with replication in the first place: it lets
+read traffic be spread across many machines instead of bottlenecking on one.
+
+This "single writer" design keeps things conceptually simple. Because every
+write passes through one place, there is a natural, unambiguous order for
+all changes to the dataset — the order the leader processed them in. Followers
+don't need to negotiate with each other about what happened first; they just
+replay the leader's log faithfully. Consider a ticket-booking system: if two
+customers try to buy the last seat on a flight, routing both purchase
+attempts through a single leader means the leader can make the call about
+who won, and every follower will agree with that call once it catches up.
+The tradeoff is that the leader becomes a single point of write availability
+— if it's down, no new bookings can be accepted until a replacement leader is
+in place, even though the followers are perfectly healthy and could serve
+reads the whole time.
+
+## Synchronous vs. Asynchronous Replication
+
+Once a leader has accepted a write, it has to decide when to tell the client
+"done." The two ends of the spectrum are **synchronous** and **asynchronous**
+replication, and the choice trades durability against latency and
+availability.
+
+In synchronous replication, the leader waits until at least one follower has
+confirmed it received and applied the write before it reports success. This
+means that as soon as a client hears "your write succeeded," that data is
+known to exist in at least two places, so losing the leader immediately
+afterward doesn't lose the write. The cost is that the leader's response
+time is now at the mercy of that follower: if the follower is slow, briefly
+unreachable over the network, or paused for garbage collection, every write
+on the leader stalls until it responds. Making every follower synchronous
+compounds this — the whole system's write availability becomes as fragile as
+its least reliable replica, which is why fully synchronous replication to
+many followers is rare in practice.
+
+In asynchronous replication, the leader confirms the write to the client
+right away and sends it to followers in the background, without waiting.
+This keeps write latency low and lets the leader keep accepting writes even
+if every follower is temporarily unreachable. The risk is data loss: if the
+leader crashes before a given write has reached any follower, and one of the
+followers is then promoted to replace it, that write is gone even though the
+client was already told it succeeded.
+
+A common middle ground, sometimes called **semi-synchronous** replication, is
+to wait synchronously for acknowledgment from just one follower (which
+guarantees at least one up-to-date copy exists) and replicate to the rest
+asynchronously. If that one synchronous follower becomes unavailable, the
+system typically promotes a different follower to take over the synchronous
+role, so writes keep flowing rather than blocking indefinitely on a single
+dead node.
+
+## Setting Up New Followers
+
+Adding a new follower — because a replica died, because read traffic has
+grown, or because a new region needs a local copy — cannot be done by simply
+copying files off the leader while it keeps running. The leader's dataset is
+a moving target: files change mid-copy, and a naive copy would be internally
+inconsistent, mixing state from different points in time.
+
+The reliable approach is roughly: take a consistent snapshot of the leader's
+data at one instant (most storage engines have a mechanism for this that
+doesn't require stopping writes, often built on the same mechanism used for
+backups), and simultaneously note the exact position in the leader's
+replication log that corresponds to that snapshot. That snapshot is then
+copied to the new follower. From there, the new follower connects to the
+leader, identifies itself by that log position, and asks for everything that
+has happened since. As it replays that backlog, it is "catching up"; once it
+has processed everything up to the leader's current position, it is
+considered caught up and can start serving reads (and, depending on the
+system, can be brought into rotation for read traffic).
+
+The same procedure works whether you're standing up your first follower or
+your fiftieth — it doesn't require any special-casing, and it's usually
+automated by the database software or an operator tool rather than done by
+hand.
+
+## Handling Node Outages
+
+Any replica can fail — a process crash, a host reboot, a network partition —
+and the replication design needs a story for both followers and leaders
+going down.
+
+A follower recovery is the easier case. Because the follower keeps a record
+of the last change it applied (its position in the replication log), it can
+simply reconnect to the leader after restarting and ask for everything
+recorded since that position, the same catch-up mechanism used for brand-new
+followers. No data is lost, and no special decision needs to be made — the
+follower was never accepting writes directly, so there's nothing at risk
+other than temporarily stale reads while it's down.
+
+Leader failure is more delicate, because losing the leader means losing the
+only place that accepts writes. Recovering typically involves: detecting
+that the leader is actually gone rather than just slow (often via a timeout,
+sometimes coordinated by an external service), selecting the follower with
+the most up-to-date data to become the new leader, and reconfiguring clients
+and remaining followers to send writes and log requests to that new leader.
+This process — **failover** — is where things get genuinely risky. If
+replication was asynchronous, the newly promoted leader may be missing the
+last few writes the old leader accepted, and those writes are simply lost.
+If the old leader later comes back online, believing it is still the leader,
+the system needs to make sure it steps down and reconciles or discards any
+writes it holds that were never replicated, rather than having two nodes
+both think they're in charge — a scenario known as split brain, which can
+result in two conflicting versions of the same data being accepted
+independently.
+
+## Implementation of Replication Logs
+
+There are a few different ways to represent "what changed" in the
+replication log, and the choice affects how portable and robust replication
+is.
+
+**Statement-based replication** ships the literal write statements (inserts,
+updates, deletes) that were executed on the leader, and followers re-execute
+them. This is compact but fragile: anything nondeterministic — a function
+that generates a random value, reads the current time, or depends on
+auto-incrementing counters that might differ between replicas — can produce
+different results on the leader than on a follower, silently causing the
+copies to diverge.
+
+**Write-ahead log (WAL) shipping** replicates at a much lower level: the same
+log the storage engine already writes to disk for crash recovery, describing
+changes in terms of which bytes changed on which disk blocks, is streamed to
+followers instead. This is fully deterministic — replaying the same byte-level
+changes always produces the same result — but it ties replication tightly to
+the internal storage format of a specific engine version, which makes it
+awkward to run a leader and followers on different versions during a
+rolling upgrade.
+
+**Logical (row-based) log replication** strikes a middle ground: it
+describes changes in terms of rows (e.g., "row with this primary key had
+these columns set to these values") rather than raw disk bytes or SQL
+statements. This decouples the replication format from storage engine
+internals, allows leader and followers to run different engine versions,
+and is also more consumable by external systems like change-data-capture
+pipelines that want to react to changes without understanding a
+storage-engine-specific format.
+
+The simulator below lets you play with the mechanics directly: trigger
+writes on a leader, watch them propagate to followers with configurable
+lag, kill and revive followers, and see how synchronous mode blocks writes
+until every alive follower has caught up.
+
+<ReplicationSimulator />
+
+## Problems with Replication Lag
+
+Asynchronous replication buys availability and low write latency, but it
+means followers can be behind the leader by anywhere from milliseconds to
+minutes, depending on load and network conditions. That gap — **replication
+lag** — is invisible when everything is fast, but it surfaces as confusing,
+seemingly inconsistent behavior for users the moment it grows, since
+different reads can be served by different followers at different points in
+their catch-up process.
+
+**Read-your-writes consistency** addresses the most jarring case: a user
+submits a change (say, editing a comment) and is immediately shown a page
+that happens to read from a follower that hasn't received that edit yet, so
+it looks like the edit silently failed. Fixing this usually means routing a
+user's own reads that follow shortly after their own writes to the leader,
+or to a follower that is known to have caught up past that specific write,
+often by tracking the log position of the user's last write and requiring
+the serving replica to be at least that far along.
+
+**Monotonic reads** address a different, subtler symptom: without this
+guarantee, a user could read from a fast follower and see a fresh comment,
+refresh the page, get routed to a slower follower, and see the comment
+disappear — time appears to move backward from their perspective. A simple
+way to provide monotonic reads is to make sure a given user always reads
+from the same replica (for example, by hashing their session to a replica),
+so their view of the data only ever moves forward.
+
+**Consistent prefix reads** guarantee that causally related writes are seen
+in the order they actually happened. A classic example is a two-message
+exchange: if someone asks "are you free tonight?" and gets the reply "yes!",
+a reader who sees the answer must also see the question — never the answer
+first, out of context, with the question missing or arriving later. This
+becomes a real risk in partitioned or sharded systems, where different parts
+of a causally related sequence of writes might replicate through different
+paths at different speeds unless the system takes care to preserve causal
+order.
+
+## Multi-Leader Replication
+
+Single-leader replication has one clear weak point: every write, from
+anywhere in the world, has to reach that one leader. For a globally
+distributed application — say, a collaborative document editor with offices
+on three continents, or a retailer with regional warehouses that each need
+to record local inventory changes fast — routing every write across an ocean
+to a single leader adds latency and makes the whole write path depend on one
+region staying up.
+
+**Multi-leader replication** addresses this by allowing more than one node
+to accept writes, with each leader asynchronously replicating its writes to
+every other leader. Typical use cases include multi-datacenter deployments
+(each datacenter has a local leader so writes are fast and survive a
+datacenter-level outage), and offline-first applications (a calendar app on
+your phone acts as its own leader while offline, buffering local writes and
+replicating them once connectivity returns — collaborative note-taking apps
+and version control systems like Git follow a similar spirit).
+
+The problem multi-leader replication introduces is **write conflicts**. If
+two users, connected to two different leaders, both rename the same shared
+document at nearly the same moment, both writes succeed locally and
+independently before either leader learns about the other's change. Once the
+leaders exchange logs, they discover two different values for the same
+field with no obvious way to know which one should win. Resolution
+strategies range from simple (last-write-wins, using timestamps to pick a
+survivor, which quietly discards the loser's write) to more careful
+approaches (merging both changes, prompting the user to choose, or applying
+custom application-specific merge logic, as collaborative editors often do
+for structured text).
+
+The way leaders are wired together — the **replication topology** — also
+matters. In a circular or star topology, writes pass through a small number
+of fixed paths; simple, but a single broken link can stall propagation for
+everyone downstream of it. In an all-to-all topology, every leader sends
+writes directly to every other leader, which tolerates any single link
+failing but requires care to prevent writes from arriving out of causal
+order at some nodes, since messages can take different paths and different
+amounts of time to arrive.
+
+## Leaderless Replication
+
+A third family of designs does away with the concept of a leader entirely.
+In **leaderless replication**, clients send writes directly to several
+replicas at once (or a coordinator does so on their behalf), and reads are
+also sent to several replicas at once, with the client or coordinator
+reconciling whatever comes back.
+
+The key idea that makes this workable is the **quorum**: with N total
+replicas, a write is only considered successful once acknowledged by at
+least W of them, and a read queries at least R replicas and uses the newest
+value among the responses. If W + R > N, then any W replicas that accepted a
+write and any R replicas a later read contacts are mathematically guaranteed
+to overlap in at least one node, so the read is guaranteed to see the write
+— assuming the client can tell which returned value is newest, typically via
+version numbers or timestamps. A common configuration is N = 3, W = 2, R = 2,
+which tolerates one replica being unreachable for either operation while
+keeping the overlap guarantee.
+
+Quorums don't make the system immune to unavailability: if too many replicas
+are down to reach a normal quorum, some systems fall back to a **sloppy
+quorum** — accepting the write on whichever reachable nodes are available,
+even if they aren't the "home" replicas for that data — to keep write
+availability up during an outage. Once the proper replicas come back, the
+temporarily-holding nodes forward those writes to them, a process called
+**hinted handoff**. This trades strict guarantees for availability during
+network trouble.
+
+Because writes can arrive at different replicas in different orders, or even
+concurrently with neither aware of the other, leaderless systems need an
+explicit way to detect **concurrent writes** rather than silently letting
+the "last" one win by arrival time, which can quietly drop data another user
+needed. A common tool is a **version vector**: version information attached
+to each write that lets a replica tell whether one write strictly followed
+another (safe to let it supersede) or happened concurrently (both are kept
+and surfaced for merging, much like multi-leader conflict resolution)
+instead of one silently overwriting the other.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="replication" questions={replicationQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck key="replication" chapterSlug="replication" cards={replicationFlashcards} reviews={[]} />
