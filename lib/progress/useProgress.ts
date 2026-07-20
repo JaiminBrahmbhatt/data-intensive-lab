@@ -4,18 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { FlashcardReviewRecord, mergeFlashcardReviews } from "./merge";
-
-const STORAGE_KEY = "ddia-lab:flashcard-reviews";
-
-function readLocal(): FlashcardReviewRecord[] {
-  if (typeof window === "undefined") return [];
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-function writeLocal(records: FlashcardReviewRecord[]) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-}
+import { readLocal, writeLocal } from "./storage";
 
 export function useProgress() {
   const { user } = useAuth();
@@ -42,6 +31,17 @@ export function useProgress() {
       const merged = mergeFlashcardReviews(local, remote);
       if (!cancelled) setReviews(merged);
       writeLocal(merged);
+      if (merged.length > 0) {
+        const { error } = await supabase.from("flashcard_reviews").upsert(
+          merged.map((r) => ({
+            user_id: user.id,
+            chapter_slug: r.chapterSlug,
+            card_id: r.cardId,
+            last_reviewed_at: r.lastReviewedAt,
+          }))
+        );
+        if (error) console.error("Failed to sync local reviews to account:", error);
+      }
     }
     load();
     return () => {
@@ -55,17 +55,18 @@ export function useProgress() {
       cardId,
       lastReviewedAt: new Date().toISOString(),
     };
-    const updated = mergeFlashcardReviews([record], reviews);
+    const updated = mergeFlashcardReviews([record], readLocal());
     setReviews(updated);
     writeLocal(updated);
     if (user) {
       const supabase = createClient();
-      await supabase.from("flashcard_reviews").upsert({
+      const { error } = await supabase.from("flashcard_reviews").upsert({
         user_id: user.id,
         chapter_slug: chapterSlug,
         card_id: cardId,
         last_reviewed_at: record.lastReviewedAt,
       });
+      if (error) console.error("Failed to sync flashcard review:", error);
     }
   };
 
