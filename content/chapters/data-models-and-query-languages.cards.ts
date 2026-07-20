@@ -26,10 +26,10 @@ export const dataModelsAndQueryLanguagesFlashcards: Flashcard[] = [
       "A relationship where records on both sides can be linked to multiple records on the other side. Relational databases represent this with a join table; document databases tend to need references rather than embedding once relationships become many-to-many.",
   },
   {
-    id: "schema-on-read",
-    term: "Schema-on-read",
+    id: "object-relational-mapping",
+    term: "Object-relational mapping (ORM)",
     definition:
-      "An approach, common in document databases, where the structure of data is not enforced by the storage system up front and is instead interpreted by application code at read time, in contrast to schema-on-write enforcement in most relational databases.",
+      "A library that automates translating between an application's in-memory objects and relational rows — converting rows into objects on read and splitting objects back into rows on write — without eliminating the underlying object-relational mismatch.",
   },
   {
     id: "declarative-query-language",
