@@ -7,7 +7,7 @@ create table chapter_progress (
 
 create table quiz_attempts (
   id bigint generated always as identity primary key,
-  user_id uuid references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   chapter_slug text not null,
   question_id text not null,
   correct boolean not null,
@@ -40,3 +40,5 @@ create policy "Users manage their own flashcard reviews"
   on flashcard_reviews for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+create index quiz_attempts_user_chapter_idx on quiz_attempts (user_id, chapter_slug);
