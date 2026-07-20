@@ -1,0 +1,285 @@
+import { StorageEngineSimulator } from "@/components/visualizations/StorageEngineSimulator";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { storageAndRetrievalQuizQuestions } from "./storage-and-retrieval.quiz";
+import { storageAndRetrievalFlashcards } from "./storage-and-retrieval.cards";
+
+Every database eventually has to answer two basic questions on every request:
+where should this piece of data be written, and how should the database find
+it again quickly later? The data model from the previous chapter describes
+the shape data is presented in to an application. This chapter goes one
+level down, to the storage engine underneath that shape — the on-disk (or
+in-memory) data structures that make writes fast, make reads fast, or, more
+realistically, strike some deliberate balance between the two. It also looks
+at how the storage needs of a system that runs an application change once
+the goal shifts from serving that application's everyday reads and writes to
+answering big, sprawling analytical questions about all the data a company
+has accumulated over time.
+
+## Data Structures that Power Your Database
+
+**Hash indexes.** The simplest useful storage engine is built from two
+ideas: an append-only log, and an in-memory index. Every write — a new key,
+or a new value for an existing key — is appended to the end of a log file on
+disk, never edited in place, which is about as fast as disk writes get
+since it's purely sequential I/O. On its own, an append-only log is a poor
+fit for reads, because finding the current value of a key would mean
+scanning the whole file for the most recent matching entry. A hash index
+fixes that: an in-memory hash map holds, for every key ever written, the
+byte offset in the log file where its most recent entry starts. A read
+looks up that offset, then seeks directly to that position in the file.
+Concretely, if an application repeatedly updates a session record — first
+writing something like `session_492 -> {"status": "active"}`, and later
+`session_492 -> {"status": "expired"}` — both writes land in the log, but
+the hash map is updated to point at the newer offset each time, so a
+lookup always lands on the latest value without caring that an older,
+stale copy still physically sits earlier in the file.
+
+That stale-copy detail is the catch: an append-only log grows forever
+unless something reclaims space from values that have since been
+overwritten or deleted. The fix is compaction — periodically rewriting the
+log, keeping only the most recent value for each key and discarding
+everything superseded, including "this key was deleted" markers (often
+called tombstones) once they've done their job. In practice this is
+usually done by breaking the log into segments capped at some size,
+closing a segment once it hits that cap, and compacting closed segments in
+the background while new writes land in a fresh, currently-open segment —
+so nothing has to pause while a large compaction runs. This general
+approach — append, index, compact — is genuinely fast for workloads
+dominated by writing new keys or repeatedly overwriting existing ones, and
+it's the seed the next two ideas grow out of.
+
+**SSTables and LSM-trees.** A plain hash index has two real limits: the
+whole thing has to fit in memory (every key needs an entry), and it can't
+efficiently scan a range of keys in order, since a hash map has no notion
+of "nearby" keys. Both problems get better if each segment is written
+sorted by key rather than in arbitrary write order — a format usually
+called an SSTable, short for "sorted string table." Sorting unlocks two
+things at once. Merging several segments together during compaction
+becomes a simple sequential merge: since each segment is already sorted,
+combining them just means reading the next-smallest key from each segment
+in turn, keeping only the most recent value whenever the same key appears
+in more than one segment — the same mechanical process as merging
+already-sorted lists. And the in-memory index no longer needs an entry for
+every key; because the keys on disk are sorted, knowing the position of,
+say, every hundredth key is enough to jump to roughly the right
+neighborhood and scan a short stretch from there. A storage engine built
+around this idea is called an LSM-tree (log-structured merge-tree). Writes
+go first into an in-memory, sorted buffer (the memtable) — typically
+backed by a balanced tree, so keys stay sorted even as they arrive in any
+order — and once the memtable grows past some threshold, it's flushed to
+disk as a new, immutable, sorted segment. Segments are then periodically
+compacted and merged in the background, keeping the number a read has to
+check bounded rather than growing forever. Because every disk write here
+is either appending to a segment or merging segments sequentially,
+LSM-trees make efficient use of a disk's sequential write throughput,
+which is part of why they're a common choice for engines that need to
+absorb heavy, sustained write volume.
+
+**B-trees.** The far more common indexing structure historically, and
+still the default inside most relational databases, takes a different
+approach: instead of an ever-growing collection of immutable segments, a
+B-tree keeps data in fixed-size blocks called pages (often a few kilobytes,
+matching the granularity a disk reads and writes efficiently), organized
+into a tree. Each leaf page holds a sorted run of keys and values (or
+references to where values are stored); each interior page holds
+references to child pages along with the key ranges those children cover.
+Looking up a key means starting at the root and repeatedly following the
+child reference whose range contains the target key until a leaf is
+reached — a small, bounded number of page reads even for a huge tree,
+since each level can fan out to many children. Writing a new key means
+finding the leaf page it belongs in and inserting it there in sorted
+order. The interesting case is what happens when that leaf page is
+already full: it splits into two pages, each holding roughly half the
+original keys, and a new reference to the freshly created page is added
+to the parent — which can itself overflow and split, cascading upward, in
+the rare case all the way to creating a new root and making the tree one
+level taller. Because B-trees modify pages in place rather than only ever
+appending, a crash partway through a page write risks leaving a page
+corrupted; the standard defense is a write-ahead log, an append-only log
+of every intended modification written before the corresponding in-place
+change is applied, so recovery after a crash can replay whatever didn't
+finish landing on the actual pages.
+
+The simulator below drives both structures off the same underlying
+decision logic used to build it: `shouldSplitPage` decides when a
+B-tree page has hit capacity and must split, while `shouldFlush` and
+`compactSegments` decide when an LSM-tree's memtable is full enough to
+flush and when its segments have piled up enough to merge. Switch between
+the two modes and insert keys one at a time (or let it auto-insert) to see
+each structure grow, split, flush, and compact.
+
+<StorageEngineSimulator />
+
+**Other indexing structures.** Everything so far describes a primary
+index — one built on the key a record is normally looked up by. Real
+applications usually also need secondary indexes: an index on, say, a
+customer's email address in a table primarily keyed by customer ID, so
+records can be looked up by email too. Both hash indexes and B-trees
+generalize to this reasonably well, though a secondary index typically
+has to tolerate duplicate keys, since more than one record can share the
+same indexed value. Indexes can also be concatenated across several
+columns, useful for queries that filter or sort on more than one field at
+once (an index on last name then first name is far more useful for
+looking someone up by full name than two separate single-column indexes
+would be). And not every access pattern fits "exact match" or "sorted
+range" — searching for the nearest point to a location, or finding
+documents containing a given word, calls for indexing structures
+purpose-built for those query shapes, distinct from the general-purpose
+hash and B-tree indexes above.
+
+**Keeping everything in memory.** Disks have historically been the
+default assumption behind storage engine design, largely because RAM was
+too small and expensive to hold much data, and lost its contents when the
+power went out. Both constraints have eased as memory has gotten cheaper
+and more abundant, making it practical to build databases that keep the
+entire working data set in memory. Interestingly, the speed advantage of
+an in-memory database usually isn't simply "avoiding a disk read" — a
+disk-backed engine that's read the same pages recently often already has
+them cached in memory by the operating system anyway. The real advantage
+tends to be avoiding the overhead of encoding in-memory structures into a
+disk-friendly format at all, which lets an in-memory engine use data
+structures — certain trees, or structures built for a specific query
+shape like priority queues — that would be awkward to represent as
+fixed-size pages on disk. Durability doesn't disappear just because the
+primary copy lives in memory: an in-memory database typically still
+writes a log of changes to disk (or to other machines) so its state can
+be reconstructed after a restart, it just isn't reading from that log on
+every query the way a disk-backed engine reads from its primary files.
+
+## Transaction Processing or Analytics?
+
+**Two different jobs, two different access patterns.** The word
+"transaction" originally meant something like a commercial transaction — a
+customer buying something, an item added to a cart — and it stuck around
+as the name for the broad category of low-latency reads and writes that
+keep an interactive application running: fetch this record by ID, update
+that record, insert a new row, typically touching a handful of records
+per request. This pattern is usually called OLTP, for online transaction
+processing. A very different pattern shows up when someone wants to ask a
+big-picture question about the data a business has accumulated — total
+revenue by region last quarter, or how many users signed up each day over
+the past year. Answering that kind of question means scanning a huge
+number of records but typically touching only a handful of columns from
+each one, and boiling it down to aggregates (sums, counts, averages)
+rather than returning individual records. This pattern is usually called
+OLAP, for online analytical processing. The two workloads stress a
+storage engine in almost opposite ways: OLTP wants to find and touch a
+few specific records as fast as possible; OLAP wants to sweep through as
+much data as possible per query, and is far less sensitive to the latency
+of any single lookup.
+
+**Data warehousing.** Running heavy analytical queries directly against
+the same database serving an application's live traffic tends to go
+badly: a long-running scan can compete for disk and memory bandwidth with
+the fast, latency-sensitive queries the application depends on, and
+answering a company-wide question often means combining data from several
+different operational systems in the first place (sales in one database,
+inventory in another, support tickets in a third), which no single OLTP
+database can natively join across. The common solution is a data
+warehouse: a separate database, populated from the various OLTP systems
+and dedicated entirely to analytic queries, so heavy reporting never
+competes with operational traffic and the schema can be shaped around
+whatever makes analysis easiest rather than whatever made the original
+applications fastest. Getting data into the warehouse typically follows
+an ETL process — extract data periodically from each operational source,
+transform it into a schema suited for analysis (renaming fields, joining
+scattered pieces of related data back together, dropping what the
+warehouse doesn't need), and load the result into the warehouse. Because
+the warehouse is a separate copy, it's free to use an entirely different
+kind of storage engine internally than the OLTP systems feeding it, which
+is part of why the two workloads are worth treating as separate problems
+rather than one engine serving both equally well.
+
+**Stars and snowflakes.** Data warehouses commonly organize data using a
+star schema. At the center sits a fact table, with one row for every event
+being tracked — one row per sale, say — where most columns are foreign
+keys pointing to other tables, plus a small number of numeric measures for
+that event, like quantity and price. Around the fact table sit dimension
+tables, each describing one of those foreign keys in more detail: a
+`dim_product` table with a product's name, category, and brand; a
+`dim_date` table with a date's day of week and whether it fell on a
+holiday; a `dim_store` table with a store's location and region. Drawn
+with the fact table in the middle and dimension tables radiating outward,
+the layout looks roughly like a star, which is where the name comes from.
+A snowflake schema takes the idea further by normalizing the dimension
+tables themselves — splitting `dim_product` into `dim_product` and a
+separate `dim_brand` table it references, for instance — which reduces
+redundancy but adds more joins per query and more tables to track. Star
+schemas are far more common in practice, because the extra normalization
+mostly saves a small amount of storage on dimension tables (usually tiny
+compared to the fact table) while making almost every analytic query
+noticeably more complex to write and slower to run.
+
+## Column-Oriented Storage
+
+**Why columns instead of rows.** A typical analytic query on a fact table
+with dozens of columns might only ever touch three or four of them — say,
+computing total revenue by store, which needs only the store foreign key
+and the price measure, ignoring every other column. Row-oriented storage,
+where all the columns of one row are stored contiguously, forces that
+query to load complete rows off disk just to extract the few columns it
+needs, wasting most of the I/O on data it will immediately discard.
+Column-oriented storage flips the layout: each column's values are stored
+contiguously, in a separate file or file region, in the same row order
+across all columns. A query that only needs a few columns can then read
+just those columns' files, which is often the single biggest reason
+column stores outperform row stores on analytic workloads — not a
+cleverer algorithm, just far less data read off disk per query.
+
+**Compression.** Storing a column's values contiguously also makes them
+much more compressible than a row's worth of mixed-type data, because a
+single column tends to have far less variety than a whole row. A
+`dim_store.region` column with only a handful of distinct regions
+repeated across millions of fact rows is a good candidate for bitmap
+encoding: for each distinct value, keep a bitmap with one bit per row, set
+wherever that value occurs, so a filter on one region (or several,
+combined with a boolean OR) can be answered with fast bitwise operations
+instead of scanning and comparing every value. If the data is sorted by
+that column, the bitmaps compress further still, since a sorted column
+produces long unbroken runs of 0s and 1s that run-length encoding shrinks
+dramatically — millions of individual bits collapsing into a short list of
+"run of N zeros, then a run of M ones."
+
+**Sort order.** A column store doesn't strictly need its rows sorted, but
+choosing a sort order — say, by date then by product — pays off twice
+over: it improves compression further, since columns correlated with the
+sort key end up with longer repeated runs, and it speeds up range queries
+on the sort key, since rows for a given date range end up contiguous
+rather than scattered across the table. Since a table can only be
+physically sorted one way at a time, some column stores maintain several
+redundant copies of the same data, each sorted differently, letting the
+query planner pick whichever copy best matches a given query — trading
+extra storage and write cost for fast reads across more query shapes.
+
+**Writing.** The properties that make column stores fast to read — sorted,
+heavily compressed columns — make them expensive to update in place:
+inserting one new row means touching every column's file, possibly
+shifting or re-encoding compressed data to make room. The common answer
+borrows directly from the LSM-tree idea introduced earlier: buffer recent
+writes in an in-memory, row-oriented structure that's cheap to insert
+into, and periodically merge that buffer into the big, sorted,
+column-oriented files on disk in bulk. A query transparently combines
+whatever's still in the in-memory buffer with what's already merged into
+the on-disk columns, so the column store gets both efficient bulk writes
+and efficient reads, at the cost of the same kind of background merge
+work an LSM-tree does.
+
+**Aggregation.** Many analytic queries repeat the same aggregate
+computation over and over with only the filters changing — total revenue
+by region this month, this quarter, this year. Rather than rescanning raw
+fact rows for every one of those queries, a column store can precompute
+and cache the aggregate result across common combinations of dimensions,
+sometimes called a materialized view or a data cube — for instance, one
+pre-summing revenue by every combination of region, product category, and
+month. Reading a precomputed aggregate is far cheaper than recomputing it
+from scratch, at the cost of extra storage and the complexity of keeping
+it updated (or accepting it'll be slightly stale) as new rows arrive.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="storage-and-retrieval" questions={storageAndRetrievalQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="storage-and-retrieval" cards={storageAndRetrievalFlashcards} reviews={[]} />
