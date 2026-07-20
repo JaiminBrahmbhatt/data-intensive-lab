@@ -1,0 +1,283 @@
+import { LoadSimulator } from "@/components/visualizations/LoadSimulator";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { reliableScalableMaintainableQuizQuestions } from "./reliable-scalable-maintainable.quiz";
+import { reliableScalableMaintainableFlashcards } from "./reliable-scalable-maintainable.cards";
+
+Most applications worth building are, underneath the buttons and screens,
+applications about data: storing it, retrieving it, transforming it, and
+making sure the right person sees the right version of it at the right time.
+Once an application has to keep data around and serve more than a handful of
+users, three concerns start to dominate every design decision: will it keep
+working when something inevitably breaks, will it keep working as usage
+grows, and will it still be possible to change six months or six years from
+now without everyone dreading the next deploy. This chapter lays out those
+three concerns — reliability, scalability, and maintainability — as a shared
+vocabulary for reasoning about any data system, regardless of which specific
+database or framework sits underneath it.
+
+## Thinking About Data Systems
+
+It's tempting to think of "the database" as a single, self-contained thing,
+but most real applications are backed by several different tools working
+together: a database to persist records, a cache to avoid recomputing
+expensive results, a search index to support full-text queries a database
+isn't good at, a message queue to hand off work asynchronously, and
+sometimes a separate analytics store for reporting. None of these tools is
+good at everything — a system tuned for fast key lookups is usually not the
+best choice for full-text search, and a system tuned for high write
+throughput usually makes different trade-offs than one tuned for complex
+analytical queries. Application code stitches these pieces together behind
+an API, so that from the outside it looks and behaves like one coherent data
+system, even though internally it's a small ecosystem of specialized parts.
+
+This composition is also why "data-intensive" is a more useful label than
+"large" for the kinds of applications this chapter is about. A data-intensive
+application's hard problems usually aren't about raw computation — they're
+about the amount of data, the complexity of its structure, or how quickly it
+changes. A tool that crunches numbers on a fixed input for an hour is
+compute-intensive; a system that has to keep answering queries correctly
+while millions of records are read and written continuously is
+data-intensive, and that continuous pressure is what makes reliability,
+scalability, and maintainability the right lens for evaluating it. These
+three properties aren't independent dials, either — a design choice made for
+scalability (spreading data across many machines) can directly make
+reliability harder (more machines that could fail) and maintainability
+harder (a distributed system to reason about instead of a single process).
+Most of the interesting decisions in building a data system are trade-offs
+between these three, not a search for a design that maximizes all of them
+at once.
+
+## Reliability
+
+A system is reliable if it continues to work correctly — performing the
+function the user expected, at an acceptable level of performance — even
+when things go wrong. "Things going wrong" is treated as the normal case to
+design for, not an exceptional one, because at any reasonable scale
+something is statistically always in a degraded state somewhere. It helps to
+separate a **fault**, meaning one component deviating from its expected
+behavior, from a **failure**, meaning the system as a whole stops providing
+the service it's supposed to provide. A fault-tolerant, or resilient, design
+doesn't try to prevent every possible fault — that's usually impossible — it
+tries to make sure faults don't cascade into failures.
+
+**Hardware faults** are the most familiar category: disks fail, RAM develops
+errors, a network cable gets unplugged, a power supply dies. Individually,
+these are rare for any single machine, but the more machines a system
+depends on, the more often *some* machine is having a bad day. The
+traditional response is redundancy at the hardware level — RAID arrays so a
+single disk failure doesn't lose data, dual power supplies, hot-swappable
+components, redundant network paths — which historically was often enough
+to run a single reliable machine for years without an outage. As systems
+increasingly span many machines instead of scaling up one, purely
+hardware-level redundancy is no longer sufficient on its own, because the
+odds that *some* node in a large fleet is unavailable at any given moment
+rise quickly. That has pushed more of the responsibility for tolerating
+hardware faults into software: replicating data across machines, automatic
+failover when a node disappears, and treating "a machine can vanish at any
+time" as a routine event to design around rather than a rare emergency.
+
+**Software errors** are a different, often more troublesome, category
+because they tend to be systematic rather than random. A bug triggered by a
+particular kind of input, a memory leak that slowly starves a process, or a
+downstream service that becomes slow and causes callers to pile up waiting
+on it — none of these are the kind of independent, uncorrelated event that
+redundancy handles well, because the same bug can hit every replica at
+once, and a slowdown in one component can trigger a **cascading failure**
+where load or timeouts back up into the components that depend on it. An
+online checkout flow that calls an inventory service, a pricing service,
+and a payments service illustrates the risk well: if the pricing service
+starts responding slowly, requests waiting on it pile up in the checkout
+service, which can exhaust its own resources and start failing unrelated
+requests too, even though checkout's own code has no bug in it. There's no
+single fix for software faults; it takes a combination of testing
+thoroughly, isolating processes so one component's crash doesn't take down
+others, allowing components to crash and restart cleanly, and monitoring
+that catches assumptions quietly being violated before they cause an
+outage.
+
+**Human errors** round out the picture, and are consistently found to be a
+leading contributor to outages, since humans configure, deploy, and operate
+the software that's supposed to be reliable. The response isn't to try to
+prevent people from ever making mistakes — that's not realistic — but to
+design systems and processes that make mistakes less likely and cheap to
+undo when they happen anyway. That includes APIs and configuration formats
+that guide people toward correct usage rather than inviting subtle errors,
+sandbox or staging environments where changes can be tried safely before
+they touch real users, automated testing at multiple levels, easy and fast
+rollback so a bad deploy or config change can be reversed in seconds rather
+than hours, and good monitoring and alerting so a mistake is caught quickly
+rather than discovered by users first.
+
+**How important is reliability**, in practice, depends on context, and
+treating it as a dial to set deliberately — rather than something to
+maximize unconditionally — is usually the right approach. An internal
+prototype being demoed to gauge interest can reasonably tolerate rough
+edges and occasional crashes in exchange for shipping fast. But once a
+system is handling money, health information, or anything users depend on
+being correct and available, unreliability stops being a minor inconvenience
+and starts causing real damage — lost revenue, lost trust, or worse. Even in
+less obviously critical consumer software, a reputation for flakiness
+quietly costs a business users over time, so the honest question isn't
+"should this be reliable" but "how reliable does this system need to be, and
+what am I willing to trade to get there."
+
+## Scalability
+
+Scalability is the term for a system's ability to cope with growth — more
+data stored, more traffic, or more complexity — without everything falling
+over or becoming unusably slow. It's not a single property a system either
+has or lacks; it's a way of asking two related questions: if load grows and
+resources stay fixed, how much does performance suffer, and if performance
+needs to stay the same, how much do resources need to grow to keep up.
+Answering either question requires first being precise about what "load"
+and "performance" actually mean for the system in question.
+
+**Describing load** starts with picking the right load parameters, and
+those parameters depend heavily on the system's architecture rather than
+being universal. For a web server, requests per second against a given
+endpoint is often the relevant number. For a database, the ratio of reads
+to writes can matter more than the raw request count, since read-heavy and
+write-heavy workloads stress very different parts of the system. For a
+chat application, the number of simultaneously connected users, rather than
+messages per second, might be the bottleneck, since each connection has a
+memory and networking cost regardless of how chatty it is. A useful way to
+build intuition is to picture a concrete scenario: an online ticket
+marketplace runs smoothly all day at a low, steady request rate, then the
+moment tickets for a popular event go on sale, thousands of people hit
+"buy" within the same few seconds. The system that served yesterday's
+traffic without breaking a sweat can buckle under today's spike, not
+because it got slower, but because the load parameter that matters — peak
+concurrent purchase attempts — jumped by orders of magnitude in a way the
+average daily request count never revealed.
+
+**Describing performance** requires similar precision, and here it's worth
+separating two different measurements. **Throughput** — how many operations
+a system completes per unit of time — matters most for batch-style
+workloads where nothing is waiting on a particular response. **Response
+time** — how long a single client waits between sending a request and
+getting a reply — matters most for interactive, online workloads, which is
+most of what users directly experience. Response time is where the average
+becomes a genuinely misleading summary. Averaging in a handful of very slow
+requests with many fast ones produces a number that describes almost none
+of the actual requests well: most users might experience something much
+better than the average, while a smaller but still significant group waits
+far longer than it suggests. This is why response times are usually
+reported as **percentiles** instead: the p50 (median) is the response time
+below which half of requests complete, p95 means 95% of requests were at
+least that fast, and p99 or even p999 describe the slowest 1% or 0.1% — the
+tail. The tail matters disproportionately because the users hitting it are
+often not a random, ignorable slice; they may be the users with the most
+data, the heaviest usage, or the most complex requests, which frequently
+correlates with being the most valuable customers to keep happy. Tail
+latency also compounds in an easy-to-underestimate way: when a single
+request has to wait on several backend calls — say, a product page that
+calls an inventory service, a recommendations service, and a reviews
+service before it can render — the overall response is only as fast as the
+slowest of those calls, so even a small per-call chance of being slow
+becomes a much larger chance that *some* call in the group is slow, an
+effect sometimes called tail latency amplification. The more calls a single
+user-facing request fans out into, the more that tail dominates the
+experience, which is exactly why percentiles, not averages, are the metric
+worth watching.
+
+The simulator below makes this concrete: adjust the request rate and the
+mean and variance of per-request latency, and watch how the p50, p95, and
+p99 numbers diverge as the distribution gets wider, along with a live
+histogram of the simulated latencies.
+
+<LoadSimulator />
+
+**Approaches for coping with load** generally fall into two families that
+are often combined. **Scaling up**, or vertical scaling, means moving the
+workload to a more powerful single machine — more CPU, more memory, faster
+disks. It's conceptually simple, since nothing about the software has to
+change, but it has a ceiling (there's only so powerful a single machine can
+get) and keeps a single point of failure. **Scaling out**, or horizontal
+scaling, means spreading the same workload across many smaller machines
+instead. It avoids that ceiling, but it isn't free: distributing a
+*stateless* service — one that doesn't need to remember anything between
+requests, like a component that just validates and formats input — across
+many machines is relatively straightforward, since any machine can handle
+any request. Distributing a *stateful* system, where the data itself has to
+live somewhere and stay consistent across copies, is a much harder problem,
+introducing questions about how data gets split up, kept in sync, and
+recovered after a machine disappears — the subject of later chapters on
+replication and partitioning. Some systems are **elastic**, automatically
+adding or removing capacity as load changes; others are scaled manually,
+which is simpler to reason about but slower to react to a surprise spike.
+There's no single "generic, infinitely scalable" architecture that fits
+every application — the right design depends on which operations happen
+often, which happen rarely, and at what volume, and an architecture sized
+correctly for today's load is often the wrong one for ten times that load,
+which is why scaling tends to be revisited repeatedly over a system's
+lifetime rather than solved once.
+
+## Maintainability
+
+Most of the total cost and effort behind a piece of software isn't the
+initial release — it's everything that happens afterward: fixing bugs that
+show up under real usage, keeping the system running day to day,
+investigating incidents when something breaks, adapting to new platforms or
+dependencies, paying down shortcuts taken earlier, and building the
+features that weren't needed at launch but are now. Designing with
+maintainability in mind means trying to make all of that ongoing work less
+painful, and it's useful to break that goal into three more specific
+principles.
+
+**Operability** is about making life easier for the people who have to keep
+the system running. A system with good operability exposes what it's
+doing — through logs, metrics, and health checks — so operators can tell
+what's happening without guessing, behaves predictably so that the same
+input or situation produces the same outcome rather than a surprise, comes
+with sensible defaults but allows those defaults to be overridden when
+circumstances call for it, and provides good documentation and clear
+operational procedures so that keeping it healthy doesn't depend on one
+person's memory. A system that only one overworked engineer truly
+understands is operationally fragile no matter how elegant its code is.
+
+**Simplicity** is about managing complexity, and complexity here means
+something specific: not that a problem is inherently hard, but that a
+system has accumulated complexity beyond what the underlying problem
+actually requires — tangled dependencies between components, inconsistent
+naming, special-casing piled on special-casing, or workarounds nobody ever
+went back to clean up. That kind of accumulated, avoidable complexity makes
+a system harder to understand, easier to introduce bugs into when making a
+change, and slower for anyone new to get productive in. The most effective
+tool for taming it is **abstraction**: hiding messy implementation details
+behind a clean, well-defined interface. A programming language's compiler
+lets developers ignore machine instructions; a query language lets an
+application ignore how data is physically laid out on disk. Good
+abstractions don't just make one system simpler — because they can often be
+reused across many applications, the effort spent getting them right pays
+off repeatedly, and the abstraction ends up more thoroughly tested than any
+single application's bespoke code would be.
+
+**Evolvability** is about how easily a system can be adapted as
+requirements change, which they reliably do — new features get requested, a
+business pivots into a new market, a regulation changes what has to be
+tracked, or a platform the system depends on gets deprecated. A system that
+resists change forces every new requirement into an awkward workaround,
+compounding complexity over time; a system built to be simple and
+well-abstracted tends to be much easier to reshape, since a change can be
+made in one place instead of chased through every corner it touches. Picture
+an internal tool a growing company built for one team's workflow: as the
+company adds new teams with slightly different needs, the tool either adapts
+smoothly — new fields, new workflows, new permissions layered onto existing
+abstractions — or it becomes the thing everyone routes around with
+spreadsheets instead. This is also where practices like automated testing
+and low-risk refactoring matter, since they make it safe to keep changing a
+system instead of leaving it untouched out of fear. Those practices are well
+understood at the scale of a single application maintained by a small team;
+applying that same adaptability to larger systems built from many
+interacting data stores and services, where one change can ripple into
+others, is a harder, ongoing challenge that later chapters return to
+repeatedly.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="reliable-scalable-maintainable" questions={reliableScalableMaintainableQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="reliable-scalable-maintainable" cards={reliableScalableMaintainableFlashcards} reviews={[]} />
