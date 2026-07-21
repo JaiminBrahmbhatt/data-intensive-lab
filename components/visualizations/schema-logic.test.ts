@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isBackwardCompatible, FieldChange, Encoding } from "./schema-logic";
+import { isBackwardCompatible } from "./schema-logic";
 
 describe("isBackwardCompatible", () => {
   it("JSON (untagged): adding a field is compatible, everything else is not", () => {
