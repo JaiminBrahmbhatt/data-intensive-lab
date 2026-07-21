@@ -1,0 +1,304 @@
+import { QuorumSimulator } from "@/components/visualizations/QuorumSimulator";
+import { RaftElectionAnimation } from "@/components/visualizations/RaftElectionAnimation";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { consistencyAndConsensusQuizQuestions } from "./consistency-and-consensus.quiz";
+import { consistencyAndConsensusFlashcards } from "./consistency-and-consensus.cards";
+
+Replication keeps several copies of the same data alive across different
+machines so the system survives losing any one of them, but the moment
+there is more than one copy, those copies can disagree — however briefly
+— about what the data currently is. Earlier chapters mostly shrugged and
+called this "eventual consistency": replicas will agree *eventually*, with
+no promise about what a reader might see in the meantime. That promise is
+often too weak for the parts of an application that genuinely can't
+tolerate seeing something inconsistent, even for a moment. This chapter
+looks at the stronger guarantees available at the other end of the
+spectrum, what they cost to provide, and the deeper problem — reaching
+agreement among machines that can't fully trust the network or each
+other's aliveness — that all of them ultimately reduce to.
+
+## Consistency Guarantees
+
+Consistency guarantees exist on a spectrum, not as a single on/off
+switch. At the weak end, eventual consistency guarantees only that if
+writes stop arriving, every replica will converge to the same value
+sooner or later — it says nothing about how much staleness a reader might
+observe before that happens, nor about whether two different clients
+reading at the "same" moment see values that are mutually consistent with
+each other. At the strong end sits full transactional serializability,
+which makes an entire multi-statement transaction behave as if it ran
+alone, with no interleaving from any other transaction. In between lies a
+family of guarantees that constrain *ordering* — what a client is allowed
+to observe about the relative sequence of operations — without
+necessarily giving the full transactional isolation of serializability.
+Linearizability, the subject of the next section, is the strongest of
+these ordering guarantees, and it turns out to interact with performance,
+availability, and network partitions in ways that make it worth
+understanding in detail before reaching for it.
+
+It's worth being explicit that "consistency" is used to mean several
+different things across this book and in casual conversation: the C in
+ACID refers to application-defined invariants remaining true (a schema
+constraint, an accounting balance never going negative), which is really
+a property the application enforces with the database's help. The
+consistency discussed in this chapter is about **replica consistency** —
+how much the different copies of the same data are allowed to disagree,
+and for how long — which is a distinct concern from either ACID
+consistency or the "C" in the CAP theorem, a term so overloaded across
+different contexts that it's worth pinning down the meaning meant in each
+specific place it appears rather than assuming a single universal
+definition.
+
+## Linearizability
+
+**What makes a system linearizable.** A linearizable system behaves, from
+the outside, as though there were only a single copy of the data,
+regardless of how many replicas actually exist underneath. Every
+operation — read or write — appears to take effect atomically at some
+single, particular point between when the client issued it and when the
+client received the result, and that point is consistent with real, wall-clock
+time: if operation B starts only after operation A has already
+finished, then B's effective point must fall after A's, and every client
+must agree on the value that results, with no client ever able to observe
+a value older than one another client already saw. This is a stronger
+promise than it might sound like at first, because it constrains not just
+what a single client sees over time, but what *every* client sees
+relative to every other client — there is no "your view" and "my view"
+that are allowed to disagree once real time has established which
+operation happened first.
+
+**Relying on linearizability.** Consider an airline's seat-booking
+system. A customer books the last open seat on a flight through the
+mobile app; the booking confirms instantly. If a gate agent checks seat
+availability on an entirely different terminal a second later, a
+linearizable system guarantees that check reflects the booking that just
+completed — the seat shows as taken, full stop. Without linearizability,
+that read could hit a replica that hasn't yet received the write, report
+the seat as still open, and let a second customer book the same seat.
+This kind of guarantee matters most in a small number of recurring
+situations: enforcing a uniqueness constraint (only one booking per seat,
+only one process holding a lock), implementing a leader-election
+mechanism where every node must agree on exactly who the current leader
+is, or coordinating a piece of state — a configuration flag, a feature
+toggle, a kill switch — where two different callers acting on
+contradictory information would cause real damage. The unifying thread is
+cross-channel timing: one actor's write needs to be immediately and
+reliably visible to a *different* actor checking through a different
+path, not just eventually visible to the same actor checking again later.
+
+**Implementing linearizable systems.** The intuition that connects all
+implementations of linearizability is that a client's read has to be
+provably grounded in the most recent completed write, not just close to
+it. A single-leader replicated system can get there by routing every read
+through the leader (which serializes all writes anyway) or by having
+followers confirm they've caught up to the leader's latest position
+before answering, though naive follower reads without that check are
+exactly the failure mode above. Consensus-based systems get
+linearizability directly from the guarantee that only one value can ever
+be agreed on for a given position in the replicated log, and any read
+that goes through the same agreement protocol as a write is safely
+ordered relative to it. What every one of these approaches has in common
+is a **quorum**: some minimum number of nodes that must participate in a
+write, and some minimum number that must participate in a read, chosen
+so a read is mathematically guaranteed to touch at least one node that
+saw the most recent write. If a system has N total replicas, requires W
+of them to acknowledge every write, and requires R of them to be
+consulted on every read, then whenever `W + R > N`, any read quorum and
+any write quorum are forced to overlap in at least one node — there is no
+way to pick W nodes and R nodes out of N total without them sharing at
+least one member. That overlapping node is what makes the read able to
+see the write. The simulator below lets you pick N, W, and R yourself,
+choose exactly which nodes acknowledged a write and which nodes a
+subsequent read queries, and see directly whether that particular choice
+overlapped — and whether the math even promised it would.
+
+<QuorumSimulator />
+
+**The cost of linearizability.** Guaranteeing that every read reflects
+the absolute latest write, ordered consistently with real time, is
+expensive along two different axes. The first is latency: satisfying a
+quorum, or routing every read through a single leader, means a
+linearizable operation can't return until it has heard back from other
+machines, no matter how far away they are — a linearizable read simply
+cannot be served purely from the single nearest replica the way an
+eventually-consistent one can, because the nearest replica alone can't
+prove it's caught up. The second, and sharper, cost shows up during a
+network partition: if a set of replicas gets cut off from the rest of the
+cluster, a linearizable system on the minority side has only one
+correct option, which is to refuse to serve reads or writes at all, since
+answering without being sure of the latest state would violate the
+guarantee outright. This is precisely the tension the CAP theorem points
+at — a system can't simultaneously guarantee full availability during a
+partition *and* linearizability, so distributed systems that promise
+linearizability are implicitly committing to reduced availability during
+exactly the moments when the network is least reliable, which is often
+also when the application most wants to stay up.
+
+## Ordering Guarantees
+
+**Ordering and causality.** Linearizability enforces a total,
+real-time-consistent order over every operation in the system, which is
+often more than what actually matters for correctness. A weaker and
+cheaper property, **causal consistency**, only requires that operations
+which are *causally related* — one happened because of, or in reaction
+to, the other — be seen by everyone in that same relative order;
+operations with no causal relationship to each other are free to be
+observed in different orders by different clients without breaking
+anything. Consider a threaded discussion where someone posts a comment
+and a moment later a different participant replies directly to it. If a
+third participant's client happens to load the reply before the original
+comment it responds to — because the two updates arrived over the network
+in that order — the reply appears orphaned and confusing, referencing
+something the reader hasn't seen yet, even though nothing about
+replication technically "failed." Causal consistency rules this out by
+tracking which operations depend on which: a reply carries an explicit
+record of the comment it followed, and no replica is allowed to expose
+the reply until it has also applied the comment it depends on. Two
+unrelated comments posted around the same time, by contrast, can
+legitimately show up in different orders on different screens, since
+neither depends on the other — and a system only needs to pay the
+coordination cost for the pairs of operations that actually have a causal
+link, not for every operation in the system, which is what makes causal
+consistency achievable without the full expense of linearizability.
+
+**Sequence number ordering.** Tracking causal dependency directly, as an
+explicit graph of "this operation depends on that one," gets unwieldy
+fast. A practical shortcut is to attach a **logical sequence number** to
+every operation, generated so that numbers respect causality: if
+operation B depends on operation A, B's number is guaranteed to be
+higher than A's, even though the numbers don't need to correspond to
+real-world clock time at all. A single leader can hand these out easily,
+just by incrementing a counter for every operation it processes, since
+every operation already passes through it. Without a single leader,
+generating sequence numbers that different nodes agree on gets harder;
+Lamport timestamps solve it by pairing a per-node counter with the node's
+own ID as a tiebreaker, and having every node update its counter to stay
+ahead of the highest number it has seen in any message — enough to
+produce a consistent causal ordering across the whole system, though
+still not enough, by itself, to let a node know when it has seen every
+operation that's ever going to precede a given point, which is a
+materially stronger property.
+
+**Total order broadcast.** That stronger property — knowing you've seen
+everything that comes before a given point, not just that whatever you
+have seen is correctly ordered — is what **total order broadcast**
+provides: every node delivers every message in the exact same order, with
+no message skipped and none delivered out of sequence relative to any
+other. This single primitive turns out to be exactly what's needed to
+build a replicated system that behaves like it has one authoritative
+copy of the data: feed the same sequence of operations, in the same
+order, into every replica's state machine, and every replica ends up in
+the same state, deterministically, without needing any further
+coordination once the order is fixed. It's also, perhaps surprisingly,
+equivalent in difficulty to solving consensus itself — agreeing on the
+next message to append to the total order is the same problem as
+agreeing on any single value, repeated indefinitely — which is why the
+same underlying algorithms show up under both names depending on which
+angle a particular system description approaches the problem from.
+
+## Distributed Transactions and Consensus
+
+**Atomic commit and two-phase commit (2PC).** A single-node transaction
+gets atomicity almost for free: the database either writes its changes to
+disk and marks the transaction committed, or it doesn't, with nothing in
+between visible to anyone. A transaction spanning more than one
+independent system doesn't get that for free, because each participant
+can only directly control whether *its own* piece of work commits, not
+whether the others do. Suppose placing an order needs to atomically
+create a row in an orders database and reserve funds through a separate
+payments service with its own database — if the order gets created but
+the funds reservation silently fails, or the reverse, the two systems
+disagree about whether the purchase happened at all. **Two-phase commit**
+solves this by introducing a coordinator and splitting the operation into
+two rounds. In the *prepare* phase, the coordinator asks every
+participant to get the transaction into a state where it's certain it
+*can* commit — durably logged, locks held, nothing left that could still
+fail — without actually committing yet; every participant replies yes or
+no. Only if every single participant votes yes does the coordinator send
+a *commit* message in the second phase; if even one participant votes no,
+or fails to respond, the coordinator tells everyone to abort instead. The
+guarantee this buys is that every participant reaches the same outcome,
+but it comes with a sharp new failure mode: once a participant has voted
+yes, it must hold its locks and wait, because it has promised to commit
+if told to and cannot unilaterally back out — if the coordinator crashes
+after collecting votes but before sending the final decision, every
+participant that voted yes is stuck holding its locks indefinitely,
+unable to safely commit or abort on its own, until the coordinator
+recovers and tells it which way the transaction went.
+
+**Distributed transactions in practice.** That coordinator dependency is
+exactly why two-phase commit has a mixed reputation in production
+systems: it turns the coordinator into a single point of blocking for
+every transaction that passes through it, and a stuck transaction holds
+its locks — and therefore blocks other transactions competing for the
+same rows — for as long as the coordinator stays unreachable, which can
+be a long time if the coordinator's own failure is what caused the
+problem in the first place. Many systems route around this rather than
+solving it: breaking a cross-service operation into a sequence of
+independent local transactions with compensating actions to undo earlier
+steps if a later one fails (accepting that the operation is atomic only
+in the sense that its net effect is eventually corrected, not that it was
+ever truly indivisible), or restructuring the workflow so it only ever
+needs a single atomic write to a single system, pushing everything else
+downstream as asynchronous follow-up work that can safely retry.
+Two-phase commit remains the right tool in narrower cases — for instance,
+coordinating multiple partitions within one database system's own
+internal machinery, where the same operator controls every participant
+and coordinator recovery is a solved, tightly scoped problem rather than
+a cross-organizational one.
+
+**Fault-tolerant consensus.** Stepping back, atomic commit, leader
+election, and total order broadcast are all specific instances of one
+underlying problem: getting a set of nodes, some of which might crash or
+become unreachable at any moment, to agree on a single value and have
+that agreement stick — this is **consensus**. A correct consensus
+algorithm has to guarantee three things at once: every node that decides
+settles on the same value (agreement), the value decided actually came
+from one of the proposals someone made rather than being invented from
+nothing (validity), and the process eventually reaches a decision as long
+as enough nodes are up and can talk to each other (termination) — a node
+crashing or a message getting delayed must never be allowed to produce
+two different nodes permanently disagreeing about what was decided.
+Algorithms like Paxos and Raft achieve this through a pattern that looks
+a lot like the quorum overlap from earlier in this chapter: a node
+proposing a value first has to collect acknowledgment from a majority of
+the cluster, and because any two majorities of the same fixed set of
+nodes are mathematically guaranteed to overlap, two different values can
+never both separately gather a majority for the same decision — the
+overlap forces any second attempt to run into evidence of the first.
+Leader election is a recurring, self-contained special case of this exact
+pattern, worth watching happen from the inside: each node counts down a
+randomized timeout, and whichever one reaches zero first proposes itself
+as leader and requests votes from the rest of the cluster, becoming
+leader only once a majority actually grants its vote.
+
+<RaftElectionAnimation />
+
+**Membership and coordination services.** Running a full consensus
+algorithm correctly is subtle enough — particularly around edge cases
+like network partitions, delayed messages, and nodes that appear to fail
+and then come back — that most applications don't implement it
+themselves. Instead, they depend on a dedicated coordination service such
+as ZooKeeper, etcd, or Consul, which runs consensus internally among a
+small cluster of its own nodes and exposes the result as a small set of
+higher-level primitives: a linearizable key-value store for small amounts
+of configuration data, distributed locks, leader-election helpers, and a
+membership registry that reliably tracks which nodes in a larger fleet
+are currently considered alive. That last piece — service discovery and
+membership — is itself just consensus applied to a specific, narrow
+question: "which nodes does the group currently agree are up?" Because
+these coordination services concentrate the hardest part of distributed
+correctness into one well-tested, carefully operated component, the
+applications built on top of them get to treat "who's the leader right
+now" or "is this lock held" as an ordinary, reliable query, rather than
+having to solve fault-tolerant consensus fresh inside every service that
+happens to need it.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="consistency-and-consensus" questions={consistencyAndConsensusQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="consistency-and-consensus" cards={consistencyAndConsensusFlashcards} reviews={[]} />
