@@ -1,0 +1,254 @@
+import { SchemaEvolutionSandbox } from "@/components/visualizations/SchemaEvolutionSandbox";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { encodingAndEvolutionQuizQuestions } from "./encoding-and-evolution.quiz";
+import { encodingAndEvolutionFlashcards } from "./encoding-and-evolution.cards";
+
+Applications change. A field gets added, a field gets dropped, a value that
+used to be a plain number becomes a structured object. The data a program
+works with while it's running lives as objects, structs, or whatever native
+in-memory shape a language gives it, but the moment that data needs to leave
+the process — written to a file, sent over a network, handed to another
+service — it has to be translated into a sequence of bytes, and translated
+back on the other end. This chapter looks at that translation step, called
+encoding (or serialization), and at the much harder problem that sits right
+behind it: keeping a system working correctly when the code writing the
+bytes and the code reading them were built against different versions of the
+schema, because they were deployed at different times, or never share a
+deploy at all.
+
+## Formats for Encoding Data
+
+**Language-specific formats.** Most programming languages ship a built-in
+way to turn an in-memory object into bytes and back — Java's
+`Serializable`, Python's `pickle`, Ruby's `Marshal`. The appeal is
+convenience: no external schema to define, no library to add, just a
+function call that round-trips whatever object graph a program already has.
+That convenience comes at a real cost. The encoding is normally tied
+tightly to one language and often one specific version of a class
+definition, so nothing outside that language's runtime can make sense of
+the bytes. Decoding is also frequently unsafe by design: to reconstruct an
+object, the decoder has to be able to instantiate arbitrary classes named
+inside the byte stream, which means bytes from an untrusted source can be
+crafted to make the decoder construct and run code the receiving program
+never intended to run — a well-known class of security vulnerability.
+Versioning support tends to be an afterthought bolted onto a format that
+was designed to serialize whatever a running program happens to have in
+memory, not to be a stable, long-lived contract between independently
+evolving programs. These formats are fine for quick, same-language,
+same-process-lifetime uses — caching a computed value to a local file that
+only the program that wrote it will ever read back — and a poor fit for
+anything that has to outlive a single deployment or cross a language
+boundary.
+
+**JSON, XML, and their binary cousins.** JSON and XML solve the
+language-lock-in problem by being plain text with a documented,
+language-independent grammar, which is why they've become the default for
+data exchanged between services written in different languages. Being
+text also makes them self-describing in a shallow sense: every value is
+tagged with the field name it belongs to, right there in the document, so
+a reader doesn't need any external information to at least parse the
+structure, even if it doesn't know what to do with an unfamiliar field.
+That convenience comes with rough edges. JSON draws no distinction between
+integers and floating-point numbers and defines no limit on how large a
+number can get, which has burned interoperability more than once when a
+64-bit integer id round-trips through a JSON parser that quietly coerces
+it into a floating-point type and loses precision. Neither JSON nor XML
+has a native way to represent binary data — a photo, an encrypted blob —
+so binary content typically gets base64-encoded into a string first,
+inflating its size by roughly a third. Schemas exist for both formats
+(JSON Schema, XML Schema) but are opt-in rather than required, so plenty
+of JSON in the wild has no schema backing it at all. Because repeating
+every field's full name on every single record adds up over millions of
+records, a family of binary formats — MessagePack among them — encode the
+same tree-shaped, self-describing data model as JSON but in a denser
+binary layout. They shrink the bytes on the wire somewhat, but since field
+names still appear in the encoded data itself, the savings are modest
+compared to formats that get rid of field names entirely.
+
+**Thrift and Protocol Buffers.** Both are binary encoding libraries built
+around a schema defined up front in an interface definition language,
+compiled into code that reads and writes that specific schema. The
+schema assigns every field a small integer tag, and what actually lands
+in the byte stream is that tag number and a compact type marker paired
+with the value — never the field's name. Dropping the field name from the
+bytes is what makes the encoding so much smaller than a self-describing
+text format, but it also means the schema is not optional the way it is
+for JSON: without it, the tag numbers in a byte stream are meaningless.
+The tag-plus-type-marker pairing is also what makes evolving a schema
+safe in a specific, disciplined way — when a decoder encounters a tag it
+doesn't recognize, the accompanying type marker tells it exactly how many
+bytes to skip, so it can step over data from a newer schema version
+without needing to understand it. That's what lets a field be added
+without breaking old code already running against the previous schema.
+The one hard rule both formats enforce is around fields marked required:
+a required field has to be present in every encoded record forever, so
+neither format lets one be removed or turned optional later without
+breaking any code still compiled against a schema that demands it. Tag
+numbers themselves are also a one-way commitment — reusing a retired
+tag number for an unrelated new field would make old data decode into
+the wrong field entirely, so retired tags are normally left permanently
+unused rather than recycled.
+
+**Avro.** Avro takes the compactness of a schema-driven binary format a
+step further by dropping not just field names but tag numbers too — the
+encoded bytes are nothing more than the field values, one after another,
+in the exact order the schema lists them, with no markers of any kind
+identifying which value is which. That makes the encoding extremely
+compact, but it also means the bytes are meaningless without the precise
+schema they were written with; unlike Thrift or Protobuf, there's no tag
+a decoder could fall back on to skip a field it doesn't understand. Avro
+handles evolution differently as a result: instead of asking one shared
+schema to stay compatible with itself over time, it lets the reader and
+the writer each have their own schema, and resolves the two at read
+time. The library walks both schemas together, matching fields up by
+name, filling in a declared default value for any field the reader's
+schema expects but the writer's schema didn't produce, and quietly
+dropping any field the writer produced that the reader's schema doesn't
+ask for. Making this resolution work in practice means the reader has
+to know exactly which schema version the data was written with — solved
+either by embedding the full writer's schema alongside the data (cheap
+per byte only when many records share one schema, as in a large file) or
+by embedding a short version id that a shared schema registry can look
+up on demand (better suited to streams of individually small,
+independently-written messages).
+
+**The merits of schemas.** Thrift, Protocol Buffers, and Avro all
+require the same up-front investment — writing an explicit schema and
+running it through a compiler or registry — that JSON and XML let
+teams skip. That investment buys back several things. The encoding
+itself tends to be more compact, since nothing about the schema needs
+to be repeated inside every single record. The schema doubles as
+documentation that can't drift out of date the way a hand-written
+description of a JSON payload can, because the same schema the
+documentation describes is mechanically enforced by the code that
+reads and writes it. A schema registry can check, before a new schema
+version is ever deployed, whether it's compatible with the versions
+still in use elsewhere in the system — catching a breaking change at
+review time instead of as a production incident days later. And in a
+statically typed language, generated code from a schema gives the
+compiler something concrete to check calling code against, catching
+typos and type mismatches before the program ever runs. None of that
+is free: a schema is one more thing to define, compile, and version,
+which is needless ceremony for a one-off script or a payload that
+truly has no fixed shape — the tradeoff mostly pays off once more than
+one team, or more than one deployment generation, depends on the same
+data outliving any single change to it.
+
+Because JSON has no schema enforcing which fields are required, the only
+change guaranteed safe for every possible reader is a pure addition — old
+code was never told to expect the new field, so it typically just ignores
+whatever it doesn't recognize. Removing or renaming a field is a gamble
+instead: some reader's code may depend on that exact name being present,
+and nothing in the format itself can confirm whether that's still true.
+Protobuf and Thrift's tag numbers change that calculus: a field that
+isn't marked required can be freely added (an unfamiliar tag is simply
+skipped) and later removed too, as long as it was never required, but a
+required field can never be dropped, and renaming just swaps the label
+attached to a tag without changing anything on the wire — so it breaks
+any code still written against the old name. Avro inverts the story for
+removal and tightens it for addition: because reader and writer schemas
+are reconciled by matching field names, dropping a field is always safe
+for a reader that no longer asks for it, but adding one is only safe if
+it carries a default value to substitute in whenever one side's schema
+has the field and the other's doesn't — and renaming still isn't safe,
+since the resolution process sees it as an unrelated field disappearing
+and a different one appearing in its place. The sandbox below lets you
+build up a small sensor-reading schema by adding, removing, and renaming
+fields, and watch, change by change, whether a reader still holding the
+original schema could make sense of data produced by your edits under
+each of the three encoding families.
+
+<SchemaEvolutionSandbox />
+
+## Modes of Data Flow
+
+**Data flow through databases.** A database is a form of communication
+across time rather than across space: whatever process writes a row now
+is, in effect, sending a message to whatever process reads that row
+later — possibly seconds later, possibly years later, possibly written
+by a completely different version of the application than the one that
+eventually reads it. That's an unavoidable consequence of how most
+systems get deployed: a rolling deploy briefly runs old and new code
+side by side, and even outside a deploy window, application code changes
+far more often than the rows already sitting in a table get rewritten.
+Whatever encoding format sits underneath the database therefore needs
+the same backward and forward compatibility properties discussed above,
+because both directions genuinely happen — new code has to read rows an
+older version wrote, and old code, still running on some server that
+hasn't been upgraded yet, has to read rows a newer version already
+wrote. A subtle failure mode shows up when old code reads a row that
+has a field the old code doesn't know about, decodes it into an
+in-memory object that has nowhere to put that field, and then writes
+the row back out — say, to update an unrelated counter — silently
+dropping data that was never touched but also never round-tripped.
+Avoiding that requires either the storage layer or the encoding library
+to preserve unrecognized fields through a decode-then-re-encode cycle
+rather than discarding whatever the reading code's schema doesn't
+recognize.
+
+**Data flow through services: REST and RPC.** The other common shape
+of dataflow is a live network exchange between a client and a server
+that are typically built, deployed, and scaled independently of one
+another — sometimes by entirely different teams. REST is an
+architectural style layered on top of plain HTTP: each resource is
+addressed by a URL, and standard HTTP verbs (GET to fetch, POST to
+create, PUT to replace, DELETE to remove) express what to do with it,
+usually carrying JSON in the request and response bodies. Its appeal is
+leaning on tooling and conventions the web already provides — caching,
+statelessness, human-readable URLs — rather than inventing new ones.
+RPC frameworks take a different approach, trying to make a call to a
+remote service look, in the calling code, like an ordinary local
+function call: a schema (a Protocol Buffers definition, for gRPC) is
+compiled into client-side stub code that hides the network call behind
+what reads like a normal method invocation. That resemblance is also
+RPC's biggest hazard, because a network call fails in ways a local
+function call structurally cannot: it can time out, or fail partway
+through with the server-side effect already applied, in a way a local
+call never does; its latency is unpredictable and often much higher
+than a local call's; and blindly retrying a failed call risks running
+the same operation twice if the original request actually succeeded on
+the server before the failure occurred, which is why operations exposed
+over RPC are often designed to be idempotent, safe to apply more than
+once with the same effect as applying it once. Because client and
+server are separately deployable, exactly the same compatibility
+questions raised earlier decide whether a server can add a field to its
+response without breaking a client that hasn't been redeployed yet, or
+whether a client can send a request shaped for a newer API than the
+server currently understands — which is what API versioning schemes (a
+version segment in the URL, a custom header, or content-type
+negotiation) exist to manage once compatibility can't be preserved for
+free.
+
+**Message-passing dataflow.** A third pattern sits between a database
+and a direct RPC call: a sender publishes a message to an intermediary
+— a message broker or queue — which holds onto it and delivers it to
+one or more consumers at some later, decoupled point in time, rather
+than the sender waiting on an immediate reply the way an RPC call does.
+That indirection buys several things a direct call doesn't. The broker
+can absorb a burst of messages and hold them until a slow or
+temporarily unavailable consumer catches up, smoothing out load spikes
+that would otherwise overwhelm a consumer handling requests directly.
+A single message can be delivered to more than one independent
+consumer without the sender needing to know who they are or how many
+there are, decoupling publishers from subscribers entirely. And if a
+consumer crashes partway through handling a message, an undelivered or
+unacknowledged message can typically be redelivered once that consumer
+recovers, providing a degree of resilience against work getting lost.
+Because the sender doesn't block on a response, this pattern fits
+one-way notifications and event-driven pipelines more naturally than
+request/response interactions. It also raises the compatibility stakes
+rather than lowering them: a message published today might be read by
+a consumer deployed months from now, and the same stream is often read
+by several independently versioned consumers at once, so the messages
+flowing through the broker need exactly the same encoding discipline —
+schemas that tolerate readers and writers drifting out of sync — as
+the database and service-call cases above.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="encoding-and-evolution" questions={encodingAndEvolutionQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="encoding-and-evolution" cards={encodingAndEvolutionFlashcards} reviews={[]} />
