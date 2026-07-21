@@ -21,8 +21,7 @@ type QuorumAction =
   | { type: "toggleWriteAck"; id: string }
   | { type: "toggleReadQuery"; id: string }
   | { type: "setWriteAcks"; ids: string[] }
-  | { type: "setReadQueries"; ids: string[] }
-  | { type: "clearSelections" };
+  | { type: "setReadQueries"; ids: string[] };
 
 function nodeIdsFor(n: number): string[] {
   return Array.from({ length: n }, (_, i) => `N${i + 1}`);
@@ -70,8 +69,6 @@ function quorumReducer(state: QuorumState, action: QuorumAction): QuorumState {
       return { ...state, writeAcks: action.ids };
     case "setReadQueries":
       return { ...state, readQueries: action.ids };
-    case "clearSelections":
-      return { ...state, writeAcks: [], readQueries: [] };
     default:
       return state;
   }

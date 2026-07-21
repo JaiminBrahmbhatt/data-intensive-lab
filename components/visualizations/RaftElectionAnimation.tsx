@@ -29,10 +29,12 @@ type RaftState = {
   announcement: string;
 };
 
+const MAJORITY_THRESHOLD = Math.floor(TOTAL_NODES / 2) + 1;
+
 type RaftAction =
   | { type: "tick" }
-  | { type: "grantVotes" }
-  | { type: "resetCycle"; nodes: RaftNode[] };
+  | { type: "grantVotes"; votes: number }
+  | { type: "resetCycle"; nodes: RaftNode[]; reason: "initial" | "term-ended" };
 
 function randomTimeoutMs(): number {
   return MIN_TIMEOUT_MS + Math.random() * (MAX_TIMEOUT_MS - MIN_TIMEOUT_MS);
@@ -44,6 +46,14 @@ function makeInitialNodes(): RaftNode[] {
     role: "follower" as Role,
     remainingMs: randomTimeoutMs(),
   }));
+}
+
+// Randomness lives here, outside the reducer: a real election only needs a
+// majority, not unanimity, so the count of granted votes varies between a
+// bare majority and every node voting yes, rather than always landing on
+// the full cluster.
+function sampleGrantedVotes(): number {
+  return MAJORITY_THRESHOLD + Math.floor(Math.random() * (TOTAL_NODES - MAJORITY_THRESHOLD + 1));
 }
 
 // Deterministic, so server-rendered HTML and the client's first render match
@@ -100,24 +110,25 @@ function raftReducer(state: RaftState, action: RaftAction): RaftState {
     }
     case "grantVotes": {
       if (state.phase !== "requesting-votes" || state.candidateId === null) return state;
-      const finalVotes = TOTAL_NODES;
       // A majority is more than half the cluster — a trivial derivative of
       // the same quorum math the QuorumSimulator demonstrates elsewhere in
       // this chapter (W + R > N), applied here to votes instead of reads
       // and writes: any candidate that clears TOTAL_NODES / 2 votes cannot
       // be beaten by a rival candidate, since two disjoint majorities of a
-      // fixed set can't both exist.
-      const wonMajority = finalVotes > TOTAL_NODES / 2;
+      // fixed set can't both exist. The sampled vote count varies between a
+      // bare majority and a unanimous cluster, so this check is doing real
+      // work rather than always evaluating the same constant.
+      const wonMajority = action.votes > TOTAL_NODES / 2;
       const candidateId = state.candidateId;
       return {
         ...state,
         nodes: wonMajority
           ? state.nodes.map((n) => (n.id === candidateId ? { ...n, role: "leader" } : n))
           : state.nodes,
-        votesGranted: finalVotes,
+        votesGranted: action.votes,
         phase: "leader-hold",
         announcement: wonMajority
-          ? `Node ${candidateId + 1} received ${finalVotes} of ${TOTAL_NODES} votes — a majority — and becomes leader.`
+          ? `Node ${candidateId + 1} received ${action.votes} of ${TOTAL_NODES} votes — a majority — and becomes leader.`
           : `Node ${candidateId + 1} failed to win a majority.`,
       };
     }
@@ -128,7 +139,9 @@ function raftReducer(state: RaftState, action: RaftAction): RaftState {
         candidateId: null,
         votesGranted: 0,
         announcement:
-          "The leader's term ends, timers reset for every node, and a new election cycle begins.",
+          action.reason === "initial"
+            ? "Each node is counting down a randomized election timeout."
+            : "The leader's term ends, timers reset for every node, and a new election cycle begins.",
       };
     default:
       return state;
@@ -147,7 +160,7 @@ export function RaftElectionAnimation() {
   // re-randomizes before the first tick, with no leaked timers or duplicated
   // subscriptions.
   useEffect(() => {
-    dispatch({ type: "resetCycle", nodes: makeInitialNodes() });
+    dispatch({ type: "resetCycle", nodes: makeInitialNodes(), reason: "initial" });
   }, []);
 
   // Ticks every node's countdown down while everyone is still a follower;
@@ -161,7 +174,10 @@ export function RaftElectionAnimation() {
   // After the vote-request animation plays, the other nodes grant their votes at once.
   useEffect(() => {
     if (phase !== "requesting-votes") return;
-    const timeout = setTimeout(() => dispatch({ type: "grantVotes" }), VOTE_ANIMATION_MS);
+    const timeout = setTimeout(
+      () => dispatch({ type: "grantVotes", votes: sampleGrantedVotes() }),
+      VOTE_ANIMATION_MS
+    );
     return () => clearTimeout(timeout);
   }, [phase]);
 
@@ -169,13 +185,11 @@ export function RaftElectionAnimation() {
   useEffect(() => {
     if (phase !== "leader-hold") return;
     const timeout = setTimeout(
-      () => dispatch({ type: "resetCycle", nodes: makeInitialNodes() }),
+      () => dispatch({ type: "resetCycle", nodes: makeInitialNodes(), reason: "term-ended" }),
       LEADER_HOLD_MS
     );
     return () => clearTimeout(timeout);
   }, [phase]);
-
-  const majorityThreshold = Math.floor(TOTAL_NODES / 2) + 1;
 
   return (
     <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
@@ -269,7 +283,7 @@ export function RaftElectionAnimation() {
 
       <p className="text-xs text-neutral-600 dark:text-neutral-400 text-center">
         {phase === "requesting-votes" && candidateId !== null
-          ? `Votes for Node ${candidateId + 1}: ${votesGranted} of ${TOTAL_NODES} (majority is ${majorityThreshold})`
+          ? `Votes for Node ${candidateId + 1}: ${votesGranted} of ${TOTAL_NODES} (majority is ${MAJORITY_THRESHOLD})`
           : phase === "leader-hold" && candidateId !== null
             ? `Node ${candidateId + 1} is leader with ${votesGranted} of ${TOTAL_NODES} votes.`
             : "Waiting for a node's randomized timeout to expire."}
