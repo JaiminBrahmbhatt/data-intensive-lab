@@ -1,19 +1,46 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { QuizQuestion, QuizAnswer, scoreQuiz } from "./quiz-logic";
+import { shuffleQuestionChoices } from "./quiz-shuffle";
+
+type ShuffleAction = { type: "shuffle"; randomValues: number[][] };
+
+// Randomness lives here, outside the reducer: values are sampled once
+// client-side (see the mount effect below) and passed in by value, so the
+// reducer itself stays a pure function of (state, action) — the same
+// "randomness sampled outside pure logic" convention used elsewhere in this
+// codebase (e.g. RaftElectionAnimation.tsx's sampleGrantedVotes).
+function shuffleReducer(
+  state: QuizQuestion[],
+  action: ShuffleAction
+): QuizQuestion[] {
+  return state.map((q, i) => shuffleQuestionChoices(q, action.randomValues[i]));
+}
 
 export function Quiz({
   chapterSlug,
-  questions,
+  questions: initialQuestions,
   onComplete,
 }: {
   chapterSlug: string;
   questions: QuizQuestion[];
   onComplete?: (result: ReturnType<typeof scoreQuiz>) => void;
 }) {
+  // Starts as the original, unshuffled order so server-rendered HTML and the
+  // client's first render match exactly. The real shuffle is applied
+  // client-side after mount, below.
+  const [questions, dispatchShuffle] = useReducer(shuffleReducer, initialQuestions);
   const [answers, setAnswers] = useState<QuizAnswer[]>([]);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    dispatchShuffle({
+      type: "shuffle",
+      randomValues: initialQuestions.map((q) => q.choices.map(() => Math.random())),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const select = (questionId: string, selectedIndex: number) => {
     setAnswers((prev) => [
