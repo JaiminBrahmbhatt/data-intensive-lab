@@ -146,35 +146,40 @@ read some overlapping piece of the database, use what they read to decide
 independently on an action, and then each writes to a *different* object —
 so there's never a direct write-write conflict on the same row for
 first-committer-wins to catch, yet the combination of both writes still
-violates an invariant that held before either ran. The playground below
-walks through both a lost-update scenario and a write-skew scenario:
-picture a ride-sharing dispatch system with a rule that at least one
-driver must stay available in a given zone at all times. Two drivers,
-both currently marked available, decide to go off-shift at close to the
-same moment; each one checks the zone, sees that the other driver is
-still marked available, and independently concludes it's safe to go
-offline. Both checks were individually accurate at the instant they ran,
-but because neither transaction's write touched the row the other one had
-read, snapshot isolation's same-row conflict detection never fires, and
-the zone ends up with nobody available. A **phantom** is the same
-underlying shape of problem, but triggered by an *insert* rather than an
-update: a transaction checks whether some condition holds across a set of
-rows — "is there already a reservation for this exact time slot?" — and
-then inserts a new row based on that check, but the row that would have
-made a second, concurrent check fail doesn't exist yet at the moment that
-second check runs, so both transactions insert and the condition the
-check was meant to guard ends up violated anyway. A parking garage
-reservation system illustrates it well: two customers both check whether
-a specific slot is still open, both see it as open because neither
-reservation exists yet, and both go on to book it. Because there's no
-existing row for either transaction to conflict on — the conflict is with
-a row that doesn't exist *yet* — snapshot isolation has nothing to catch,
-and neither write skew nor a phantom is prevented by it. The common
-workarounds are either to give the database something concrete to lock
-even when nothing has been written yet (inserting a placeholder row per
-possible slot in advance so a real row exists for a lock to attach to, a
-technique often called materializing the conflict) or to move to fully
-serializable isolation, covered next.
+violates an invariant that held before either ran. The invariant at risk
+doesn't have to be a single row flipping between two states; just as
+often it's a numeric threshold that only gets violated once two
+*different* writes are added together. Picture a team's
+expense-reimbursement system drawing from a single shared budget pool
+that currently holds $500. One transaction is approving a $300 travel
+claim; a separate, unrelated transaction, submitted by a different team
+member, is approving a $250 conference claim around the same time. Each
+approval reads the pool's current balance, sees $500, checks that its own
+claim fits comfortably underneath that number, and approves it. Neither
+transaction ever writes to the row the other one read — each only writes
+its own claim's approval — so snapshot isolation's same-row conflict
+detection has nothing to catch, even though the two claims add up to $550
+against a $500 pool once both commit. A **phantom** is a related but
+distinct problem, triggered by an *insert* rather than a competing
+update, and it typically shows up whenever a transaction bases a decision
+on an aggregate computed over a whole set of rows rather than on one row
+it could lock. Consider a support desk that caps every agent at 3 open
+tickets at a time: two new tickets for the same agent get filed at close
+to the same moment, and each filing transaction runs a count of that
+agent's currently open tickets before inserting. Both counts come back at
+2 — under the cap — because neither of the two new ticket rows exists yet
+at the moment the other transaction's count query runs, so both inserts
+go through and the agent ends up with 4 open tickets despite the cap.
+Because the row that would have changed the count doesn't exist until
+after the check already ran, there's no existing row for either
+transaction to conflict on, and snapshot isolation prevents neither this
+phantom nor the budget-pool write skew above. The common workarounds are
+either to give the database something concrete to lock even when nothing
+has been written yet — for the ticket cap, maintaining a running per-agent
+counter row that every insert has to touch and lock turns the aggregate
+check into an ordinary same-row conflict, a technique generally called
+materializing the conflict — or to move to fully serializable isolation,
+covered next.
 
 <IsolationPlayground />
 
@@ -215,12 +220,12 @@ lock once it has released its first one, which begins its shrinking
 phase — in practice this almost always means holding every lock until
 commit or rollback, since releasing locks early and continuing to run
 would reopen exactly the anomalies isolation is meant to close. Applied
-to the write-skew example above, a transaction checking whether at least
-one driver would remain available needs a **predicate lock** — a lock on
-the abstract condition "drivers available in this zone," not on any one
-row that currently exists — precisely so that a second transaction's
-insert or update that would affect that condition also has to wait,
-closing the phantom problem that snapshot isolation leaves open. The
+to the ticket-cap example above, a transaction counting an agent's open
+tickets needs a **predicate lock** — a lock on the abstract condition
+"open tickets for this agent," not on any one row that currently exists —
+precisely so that a second transaction's insert that would affect that
+count also has to wait, closing the phantom problem that snapshot
+isolation leaves open. The
 tradeoff is throughput under contention: transactions that would have run
 in parallel under a weaker isolation level now queue up behind each
 other's locks, tail latency degrades badly whenever a long-running

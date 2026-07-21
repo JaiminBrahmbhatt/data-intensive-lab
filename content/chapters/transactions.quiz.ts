@@ -74,7 +74,7 @@ export const transactionsQuizQuestions: QuizQuestion[] = [
   {
     id: "txn-write-skew-vs-lost-update",
     prompt:
-      "According to the chapter's ride-share example, why does snapshot isolation fail to prevent write skew even though it prevents lost updates?",
+      "According to the chapter's shared-budget-pool example, why does snapshot isolation fail to prevent write skew even though it prevents lost updates?",
     choices: [
       "Because in write skew, each transaction writes to a different object than the other, so there's never a direct write-write conflict on the same row for snapshot isolation's same-row conflict detection to catch, even though the combination of both writes still violates an invariant",
       "Because snapshot isolation doesn't apply to any write operations",
@@ -83,21 +83,21 @@ export const transactionsQuizQuestions: QuizQuestion[] = [
     ],
     correctIndex: 0,
     explanation:
-      "Write skew's defining shape is that each transaction reads overlapping data but writes to a *different* object, so there's no same-row conflict for first-committer-wins to detect. In the ride-share example, two drivers each check zone availability and then write only their own status row, so both writes succeed even though together they leave the zone uncovered.",
+      "Write skew's defining shape is that each transaction reads overlapping data but writes to a *different* object, so there's no same-row conflict for first-committer-wins to detect. In the budget-pool example, two separate transactions each read the same pool balance and then write only their own claim's approval, so both writes succeed even though together they overdraw the pool.",
   },
   {
     id: "txn-phantom-materializing-conflicts",
     prompt:
       "Why can't snapshot isolation catch a phantom write, and what technique does the chapter describe to work around it without moving to serializable isolation?",
     choices: [
-      "A phantom involves a row that doesn't exist yet at the time of the conflicting check, so there's no existing row for either transaction to conflict on; one workaround is materializing the conflict — inserting placeholder rows in advance so a real row exists for a lock to attach to",
+      "A phantom involves a row that doesn't exist yet at the time of the conflicting check, so there's no existing row for either transaction to conflict on; one workaround is materializing the conflict — giving the aggregate check something concrete to lock, such as a running per-agent counter row that every insert must touch",
       "Phantom writes are impossible in any database, so no workaround is needed",
       "Snapshot isolation catches phantoms automatically, no workaround needed",
       "The only fix for a phantom is to stop using transactions entirely",
     ],
     correctIndex: 0,
     explanation:
-      "A phantom arises from a predicate check followed by an insert that changes the set of rows matching that predicate — since the inserted row doesn't exist when the concurrent check runs, there's no existing row to conflict on. Materializing the conflict (pre-inserting placeholder rows) gives the database something concrete to lock even before any real data is written.",
+      "A phantom arises from an aggregate check (like a count of an agent's open tickets) followed by an insert that changes what that aggregate would return — since the inserted row doesn't exist when the concurrent check runs, there's no existing row to conflict on. Materializing the conflict, such as routing every insert through a running counter row it must lock, gives the database something concrete to catch the conflict on even before the check would otherwise fail.",
   },
   {
     id: "txn-three-serializable-approaches",

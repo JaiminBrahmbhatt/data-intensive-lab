@@ -37,16 +37,16 @@ describe("detectsWriteSkew", () => {
   // *different* key -- the shape that makes write skew distinct from a
   // lost update.
   const differentKeys: TxStep[] = [
-    { tx: "T1", op: "read", key: "zone-availability" },
-    { tx: "T2", op: "read", key: "zone-availability" },
-    { tx: "T1", op: "write", key: "driver-a", value: 0 },
-    { tx: "T2", op: "write", key: "driver-b", value: 0 },
+    { tx: "T1", op: "read", key: "budget-pool" },
+    { tx: "T2", op: "read", key: "budget-pool" },
+    { tx: "T1", op: "write", key: "claim-a", value: 300 },
+    { tx: "T2", op: "write", key: "claim-b", value: 250 },
   ];
   const sameKey: TxStep[] = [
-    { tx: "T1", op: "write", key: "driver-a", value: 0 },
-    { tx: "T2", op: "write", key: "driver-a", value: 0 },
+    { tx: "T1", op: "write", key: "claim-a", value: 300 },
+    { tx: "T2", op: "write", key: "claim-a", value: 300 },
   ];
-  const oneWrite: TxStep[] = [{ tx: "T1", op: "write", key: "driver-a", value: 0 }];
+  const oneWrite: TxStep[] = [{ tx: "T1", op: "write", key: "claim-a", value: 300 }];
 
   it("flags write skew under read committed", () => {
     expect(detectsWriteSkew(differentKeys, "read-committed")).toBe(true);
@@ -71,12 +71,12 @@ describe("detectsWriteSkew", () => {
 
 describe("detectsPhantom", () => {
   const bothInsert: TxStep[] = [
-    { tx: "T1", op: "read", key: "spot-availability" },
-    { tx: "T2", op: "read", key: "spot-availability" },
-    { tx: "T1", op: "insert", key: "reservation-1", value: 1 },
-    { tx: "T2", op: "insert", key: "reservation-2", value: 1 },
+    { tx: "T1", op: "read", key: "open-ticket-count" },
+    { tx: "T2", op: "read", key: "open-ticket-count" },
+    { tx: "T1", op: "insert", key: "ticket-201", value: 1 },
+    { tx: "T2", op: "insert", key: "ticket-202", value: 1 },
   ];
-  const oneInsert: TxStep[] = [{ tx: "T1", op: "insert", key: "reservation-1", value: 1 }];
+  const oneInsert: TxStep[] = [{ tx: "T1", op: "insert", key: "ticket-201", value: 1 }];
 
   it("flags a phantom under read committed", () => {
     expect(detectsPhantom(bothInsert, "read-committed")).toBe(true);
