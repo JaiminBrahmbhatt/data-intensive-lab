@@ -74,16 +74,16 @@ export const consistencyAndConsensusQuizQuestions: QuizQuestion[] = [
   {
     id: "cc-causal-consistency",
     prompt:
-      "How does the chapter's threaded-discussion example illustrate causal consistency?",
+      "In the chapter's warehouse example, what goes wrong if a replica applies a sale event before the catalog-add event it depends on, and how does causal consistency prevent it?",
     choices: [
-      "If a reply to a comment is shown to a reader before the original comment it responds to, it appears orphaned and confusing; causal consistency prevents this by ensuring an operation isn't exposed until the operations it causally depends on have also been applied, while unrelated operations can still be observed in different orders",
-      "Causal consistency requires that every comment in the thread be shown in the exact same order to every reader, related or not",
+      "The replica has no stock record to decrement against, so it either rejects the sale or silently creates a negative-stock placeholder record; causal consistency prevents this by having a replica hold a dependent write back until the write it depends on has already been applied locally",
+      "Nothing goes wrong, because sales and catalog-adds are always causally unrelated to each other",
       "The example shows that causal consistency is equivalent to full linearizability",
-      "The example shows that causality only matters for financial transactions, not for social content",
+      "Causal consistency requires that every write in the system, related or not, be applied in the exact same order on every replica",
     ],
     correctIndex: 0,
     explanation:
-      "Causal consistency is weaker than linearizability: it only orders operations that are causally related (like a reply and the comment it replies to), leaving unrelated operations free to be seen in different orders by different clients.",
+      "Causal consistency is weaker than linearizability: it only orders operations that are causally related (like a sale and the catalog-add its stock count depends on), leaving unrelated operations free to be applied in different orders on different replicas.",
   },
   {
     id: "cc-2pc-blocking",

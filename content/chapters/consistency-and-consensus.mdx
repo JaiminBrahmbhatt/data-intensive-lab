@@ -138,29 +138,33 @@ also when the application most wants to stay up.
 ## Ordering Guarantees
 
 **Ordering and causality.** Linearizability enforces a total,
-real-time-consistent order over every operation in the system, which is
-often more than what actually matters for correctness. A weaker and
-cheaper property, **causal consistency**, only requires that operations
-which are *causally related* — one happened because of, or in reaction
-to, the other — be seen by everyone in that same relative order;
-operations with no causal relationship to each other are free to be
-observed in different orders by different clients without breaking
-anything. Consider a threaded discussion where someone posts a comment
-and a moment later a different participant replies directly to it. If a
-third participant's client happens to load the reply before the original
-comment it responds to — because the two updates arrived over the network
-in that order — the reply appears orphaned and confusing, referencing
-something the reader hasn't seen yet, even though nothing about
-replication technically "failed." Causal consistency rules this out by
-tracking which operations depend on which: a reply carries an explicit
-record of the comment it followed, and no replica is allowed to expose
-the reply until it has also applied the comment it depends on. Two
-unrelated comments posted around the same time, by contrast, can
-legitimately show up in different orders on different screens, since
-neither depends on the other — and a system only needs to pay the
-coordination cost for the pairs of operations that actually have a causal
-link, not for every operation in the system, which is what makes causal
-consistency achievable without the full expense of linearizability.
+real-time-consistent order over every operation, which is often more than
+what actually matters for correctness. A weaker, cheaper property,
+**causal consistency**, only requires that operations which are
+*causally related* — one depends on the other having already happened —
+be applied by every replica in that same relative order; unrelated
+operations can be applied in different orders on different replicas
+without breaking anything. Consider a warehouse system where adding a
+catalog item with its starting stock count is one event, and a later sale
+that decrements that count by one is a second event, causally dependent
+on the first: a sale only makes sense against stock that already exists.
+If the catalog-add and the sale reach a replica over two different
+replication paths at different speeds, and the sale arrives first, that
+replica has nothing yet to decrement — it either rejects the sale outright
+or, worse, silently creates a placeholder record at negative one unit,
+which stands in as the item's real count until the catalog-add eventually
+arrives and the bookkeeping gets patched up after the fact. Nothing about
+the network or the replica malfunctioned; the corruption comes purely
+from applying a dependent write ahead of the write it depends on. Causal
+consistency rules this out by tracking dependencies explicitly: the sale
+carries a reference to the catalog-add it requires, and a replica holds
+the sale back until that catalog-add has already been applied locally.
+Two unrelated items added around the same time, by contrast, can
+legitimately be applied in different orders on different replicas, since
+neither depends on the other — a system only pays the coordination cost
+for pairs with an actual causal link, not for every operation, which is
+what makes causal consistency achievable without the full expense of
+linearizability.
 
 **Sequence number ordering.** Tracking causal dependency directly, as an
 explicit graph of "this operation depends on that one," gets unwieldy
