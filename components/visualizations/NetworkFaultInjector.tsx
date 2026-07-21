@@ -94,16 +94,9 @@ export function NetworkFaultInjector() {
 
   useEffect(() => {
     if (!autoSend) return;
-    const interval = setInterval(() => {
-      const { outcome, delayMs } = samplePingOutcome(
-        dropRatePct,
-        minDelayMs,
-        maxDelayMs,
-        timeoutMs
-      );
-      dispatch({ type: "ping", outcome, delayMs });
-    }, 900);
+    const interval = setInterval(sendPing, 900);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSend, dropRatePct, minDelayMs, maxDelayMs, timeoutMs]);
 
   const counts = state.log.reduce(
