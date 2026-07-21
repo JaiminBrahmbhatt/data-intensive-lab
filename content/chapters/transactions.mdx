@@ -1,0 +1,257 @@
+import { IsolationPlayground } from "@/components/visualizations/IsolationPlayground";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { transactionsQuizQuestions } from "./transactions.quiz";
+import { transactionsFlashcards } from "./transactions.cards";
+
+Replication and partitioning, covered in the previous two chapters, are both
+about spreading data across machines. Neither one, on its own, says
+anything about what happens when several pieces of application logic try to
+read and write that data at the same time. A **transaction** is the
+abstraction most databases offer to make that problem tractable: a group of
+reads and writes that the application gets to treat as a single unit,
+trusting the database to either apply all of them or none of them, and to
+shield each transaction from the messy, partial effects of every other
+transaction running concurrently. Transactions let application code mostly
+ignore the fact that dozens or thousands of other operations might be
+touching the same data at the same instant — until, as this chapter covers,
+that abstraction leaks in specific, well-understood ways.
+
+## The Slippery Concept of a Transaction
+
+Transactions are usually introduced through the acronym **ACID** —
+Atomicity, Consistency, Isolation, Durability — but the four letters don't
+carry equal weight, and using the same word for all four has caused
+genuine confusion over the years.
+
+**Atomicity** means that a transaction's writes either all take effect or
+none do, even if the process crashes, the disk fills up, or the network
+drops halfway through. It's fundamentally about how the database handles
+partial failure of a multi-step operation, not about concurrency at all —
+an atomicity violation could in principle happen even in a system running
+one transaction at a time, if that one transaction died midway through
+writing several records. **Durability** is the promise that once a
+transaction has been reported as committed, its effects will survive
+whatever comes next: a crash, a power loss, a process restart. In practice
+this usually means the data has reached non-volatile storage (and, in a
+replicated system, ideally more than one node's storage) before the
+"commit succeeded" response goes back to the caller.
+
+**Isolation**, the property this chapter spends most of its time on, means
+that concurrently running transactions shouldn't be able to interfere with
+each other — each transaction should get to act as though it has the
+database to itself, even when others are running alongside it. The
+strongest version of this guarantee is called serializability, and it's
+expensive enough that most production databases don't offer it by default;
+the next section is devoted to the various compromises real systems make
+instead. **Consistency** is the odd one out: unlike the other three, it
+isn't something a database can enforce on its own. It refers to the
+application's own invariants — that an account balance never goes
+negative, that a foreign key always points somewhere real — which the
+application is responsible for defining, and which the database can only
+help *preserve* by giving atomicity and isolation guarantees strong enough
+that the application's own correct logic doesn't get undermined by
+partial writes or interleaved execution. A database with perfect
+atomicity, isolation, and durability will still produce an inconsistent
+result if the application code driving it has a bug.
+
+**Single-object and multi-object operations.** Storage engines already
+guarantee atomicity and isolation for a single write to a single record,
+with no explicit transaction required — a single `UPDATE` statement
+touching one row is never left half-applied, and a concurrent reader of
+that row never sees it in some impossible intermediate state, because the
+storage engine (through mechanisms like write-ahead logging and per-row
+locking, covered in the storage and retrieval chapter) already handles
+that case on its own. What that single-object guarantee doesn't cover is
+a *group* of operations across several objects that need to succeed or
+fail together — moving points from one player's account to another's in a
+game, or updating both an order row and an inventory row when a purchase
+goes through. Multi-object transactions exist precisely to extend that
+same all-or-nothing, no-partial-visibility guarantee from a single record
+to an arbitrary group of reads and writes chosen by the application. Some
+systems, particularly certain distributed and NoSQL databases, deliberately
+give up multi-object transactions to simplify replication and
+partitioning, pushing the responsibility for coordinating a
+multi-record change back onto the application.
+
+## Weak Isolation Levels
+
+True serializable isolation — where the outcome of any set of concurrent
+transactions is guaranteed to match *some* order in which they could have
+run one after another — is costly enough in throughput and latency that
+most databases default to something weaker, and let the application opt
+into stronger guarantees only where they're actually needed. The levels
+below are progressively stronger, and each one closes off a specific,
+nameable category of anomaly that the level below it still allows.
+
+**Read committed.** The most basic level offered by most databases
+guarantees exactly two things: a transaction never sees another
+transaction's *uncommitted* writes (no **dirty reads**), and a
+transaction never overwrites another transaction's uncommitted write (no
+**dirty writes**). Without the first guarantee, a transaction could read a
+value that its writer later rolls back, acting on data that never really
+existed. Without the second, two transactions racing to update several
+related fields could interleave their writes and leave the record in a
+state neither transaction ever intended. Read committed is usually
+implemented with row-level locks held only until the writing transaction
+commits (covering dirty writes), plus remembering the old, already-committed
+value of anything currently being modified so concurrent readers keep
+seeing that instead of the in-flight change (covering dirty reads, without
+forcing readers to wait on writers).
+
+**Snapshot isolation and repeatable read.** Read committed still permits a
+subtler anomaly: if a single transaction reads the same record twice, it
+can see two different (both fully committed) values, because some other
+transaction committed a change in between. This matters most for
+transactions that run a handful of separate queries and expect the
+database to look the same across all of them — a report that sums up
+several tables, for instance, where reading each table at a slightly
+different moment can violate invariants that held at every real point in
+time. **Snapshot isolation** fixes this by giving each transaction a
+consistent read of the entire database as it stood at the moment the
+transaction began, no matter how long the transaction runs afterward or
+what commits elsewhere in the meantime. It's typically implemented with
+**multi-version concurrency control (MVCC)**: rather than overwriting a
+row in place, the database keeps several recent versions of it tagged
+with the id of the transaction that created them, and each reading
+transaction is handed only the versions that were already committed when
+it started. "Repeatable read" is the name the SQL standard uses for a
+similarly-motivated guarantee, though its exact semantics vary enough
+between databases that the two terms aren't perfectly interchangeable in
+practice.
+
+**Preventing lost updates.** Snapshot isolation's per-transaction view
+also closes a specific and common bug pattern: the **lost update**, where
+two transactions each read the same value, compute a new value based on
+what they read, and write it back — and the second write silently
+clobbers the first because it was computed from a value that was already
+stale by the time it landed. A shared counter incremented by two
+concurrent transactions, or the last unit of a limited item both being
+claimed by concurrent buyers, are typical shapes of the problem. Databases
+close this gap a few different ways: some detect it automatically under
+snapshot isolation using a rule usually called **first-committer-wins** —
+if two concurrent transactions try to write the same row, whichever one
+commits first succeeds, and the second is forced to abort and retry rather
+than silently overwrite the first; atomic update primitives (an increment
+operation, or `UPDATE ... SET x = x + 1`, handled entirely inside the
+database rather than as a separate read followed by a separate write) sidestep
+the problem by removing the read-modify-write gap in the first place; and
+explicit locking (`SELECT ... FOR UPDATE`) lets an application force a
+concurrent reader of the same row to wait rather than proceed on a value
+that might change underneath it.
+
+**Preventing write skew and phantoms.** A lost update is really a special
+case of a broader problem called **write skew**: two transactions each
+read some overlapping piece of the database, use what they read to decide
+independently on an action, and then each writes to a *different* object —
+so there's never a direct write-write conflict on the same row for
+first-committer-wins to catch, yet the combination of both writes still
+violates an invariant that held before either ran. The playground below
+walks through both a lost-update scenario and a write-skew scenario:
+picture a ride-sharing dispatch system with a rule that at least one
+driver must stay available in a given zone at all times. Two drivers,
+both currently marked available, decide to go off-shift at close to the
+same moment; each one checks the zone, sees that the other driver is
+still marked available, and independently concludes it's safe to go
+offline. Both checks were individually accurate at the instant they ran,
+but because neither transaction's write touched the row the other one had
+read, snapshot isolation's same-row conflict detection never fires, and
+the zone ends up with nobody available. A **phantom** is the same
+underlying shape of problem, but triggered by an *insert* rather than an
+update: a transaction checks whether some condition holds across a set of
+rows — "is there already a reservation for this exact time slot?" — and
+then inserts a new row based on that check, but the row that would have
+made a second, concurrent check fail doesn't exist yet at the moment that
+second check runs, so both transactions insert and the condition the
+check was meant to guard ends up violated anyway. A parking garage
+reservation system illustrates it well: two customers both check whether
+a specific slot is still open, both see it as open because neither
+reservation exists yet, and both go on to book it. Because there's no
+existing row for either transaction to conflict on — the conflict is with
+a row that doesn't exist *yet* — snapshot isolation has nothing to catch,
+and neither write skew nor a phantom is prevented by it. The common
+workarounds are either to give the database something concrete to lock
+even when nothing has been written yet (inserting a placeholder row per
+possible slot in advance so a real row exists for a lock to attach to, a
+technique often called materializing the conflict) or to move to fully
+serializable isolation, covered next.
+
+<IsolationPlayground />
+
+## Serializability
+
+Serializable isolation is the strongest guarantee a database can offer:
+whatever actually happens when a set of transactions runs concurrently,
+the result is guaranteed to match some possible order in which those same
+transactions could have executed one at a time, with no overlap at all.
+Three genuinely different implementation strategies reach that guarantee.
+
+**Actual serial execution.** The most literal approach is also the
+simplest to reason about: run one transaction all the way to completion
+before starting the next, on a single thread, so there's no concurrency
+for any anomaly to exploit in the first place. This sounds naive, but it
+became practical for a real class of workloads once two things lined up —
+RAM became cheap enough that many working sets fit entirely in memory,
+avoiding the disk waits that used to make a single thread sit idle much
+of the time, and short, well-defined transactions turned out to run fast
+enough on one core that a single-threaded database can process tens of
+thousands of them per second. The catch is that a transaction has to be
+handed to the database as a complete, self-contained unit up front —
+usually as a stored procedure, or an equivalent pre-packaged batch of
+logic — rather than as a sequence of individual statements interleaved
+with round trips to an application server, since a slow network hop in
+the middle of a transaction would otherwise stall every other transaction
+waiting behind it on the same single thread.
+
+**Two-phase locking (2PL).** The traditional way to enforce serializability
+without restricting execution to one thread is locking: any transaction
+that wants to read a row takes a shared lock on it, and any transaction
+that wants to write a row takes an exclusive lock, with shared locks
+blocking exclusive locks (and vice versa) but allowing other concurrent
+shared locks through. The "two-phase" part is what makes this
+serializable rather than merely well-behaved: a transaction acquires
+locks throughout a growing phase but is never allowed to acquire a new
+lock once it has released its first one, which begins its shrinking
+phase — in practice this almost always means holding every lock until
+commit or rollback, since releasing locks early and continuing to run
+would reopen exactly the anomalies isolation is meant to close. Applied
+to the write-skew example above, a transaction checking whether at least
+one driver would remain available needs a **predicate lock** — a lock on
+the abstract condition "drivers available in this zone," not on any one
+row that currently exists — precisely so that a second transaction's
+insert or update that would affect that condition also has to wait,
+closing the phantom problem that snapshot isolation leaves open. The
+tradeoff is throughput under contention: transactions that would have run
+in parallel under a weaker isolation level now queue up behind each
+other's locks, tail latency degrades badly whenever a long-running
+transaction is holding a lock other transactions need, and the
+possibility of two transactions each waiting on a lock the other holds
+means the database also has to detect and break deadlocks by aborting one
+of the participants.
+
+**Serializable snapshot isolation (SSI).** A newer approach tries to get
+serializable correctness without paying 2PL's locking cost in the common
+case. SSI starts from ordinary snapshot isolation — transactions read from
+a consistent snapshot and never block on each other for reads — and adds
+an optimistic check on top: while a transaction runs, the database tracks
+whether it has a dependency on another concurrent transaction that could
+make their combined effect non-serializable (broadly, one transaction
+reading data that another one concurrently modifies, or vice versa,
+in a pattern that couldn't have arisen from either one running strictly
+before the other). If that kind of dependency is detected around commit
+time, one of the two transactions is aborted and has to retry; if not, the
+commit proceeds without either transaction having waited on a lock at any
+point. This trades a chance of wasted work under an aborted, retried
+transaction for the ability to run read-heavy and low-contention workloads
+at close to snapshot isolation's speed while still guaranteeing full
+serializability — a favorable trade whenever genuine conflicts between
+concurrent transactions are the exception rather than the rule, which is
+the common case for most application workloads.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="transactions" questions={transactionsQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="transactions" cards={transactionsFlashcards} reviews={[]} />
