@@ -54,8 +54,3 @@ supabase/migrations/  SQL schema for progress sync
    you want to support) to Authentication → URL Configuration →
    Redirect URLs, as `https://<your-domain>/auth/callback`.
 5. Deploy.
-
-## About the book PDF
-
-The site links out to an external copy of the Kleppmann book PDF from the
-footer rather than hosting it, for copyright reasons.
