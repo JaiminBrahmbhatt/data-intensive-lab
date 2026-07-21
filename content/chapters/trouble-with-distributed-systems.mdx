@@ -202,34 +202,33 @@ copied across. Whatever the trigger, the defining trait is the same: from
 inside the paused process, there is no way to notice the pause happening,
 because noticing would itself require the process to be running.
 
-To see why this matters, consider a job-processing platform where workers
-pull tasks off a shared queue. To keep two workers from duplicating the
-same task, each claim comes with a time-limited lease: a worker that grabs
-task #482 — re-encoding an uploaded video into a lower-resolution format —
-has to renew that lease every few seconds by pinging the queue service; if
-a renewal is missed for long enough, the queue service assumes the worker
-died and hands the task to someone else. Worker A claims the task and
-starts encoding. Partway through, the host it's running on is
-live-migrated to a different physical machine by the cloud provider, and
-Worker A's process simply isn't scheduled for several seconds while that
-migration completes. From Worker A's point of view, no time has passed at
-all — the next line of code just runs, as always. But several
-lease-renewal windows have quietly elapsed, so the queue service has
-already reassigned task #482 to Worker B, which starts encoding the same
-source file from scratch. When Worker A finally resumes, it has no idea
-any of this happened: it finishes its own encode and reports task #482
-complete, exactly as it would if nothing had gone wrong — and now anything
-watching for completion events sees the task finish twice, once from a
-worker that no longer holds a valid claim to it at all. The fix isn't to
-make pauses impossible, which can't be done, but to make the resource
-itself refuse stale claims: attach a **fencing token** — a number that
-increases every time the queue service grants a fresh lease — to every
-lease, and have the step that records a task as complete check that the
-token presented is still the current one before accepting the write.
-Worker A's request would then carry the token from its now-superseded
-lease, get compared against Worker B's newer one, and be rejected — the
-pause is allowed to happen, but it can no longer make the queue service
-accept work from a claim that's already been taken away.
+To see why this matters, consider a cache layer that keeps an
+expensive-to-compute value fresh — say, a per-category "trending" ranking
+that requires scanning a large table of recent activity to rebuild.
+Recomputing it is guarded by a lease tagged with an epoch number the cache
+itself maintains for that key, purely as its own internal bookkeeping:
+whoever holds the lease for the current epoch is allowed to write a result
+back into the slot. A node acquires the lease for epoch 12 and starts
+scanning. Partway through, it hits a long stop-the-world garbage
+collection pause. While it's frozen, the lease's TTL simply runs out with
+no renewal — and nothing hands the lease to anyone else, because nobody
+else is waiting on it. The cache just notices the silence on its own: it
+marks the slot stale again and advances its internal counter to epoch 13,
+so that whatever computes the value next will be recognized as current.
+When the frozen node finally resumes, it has no idea any time passed — the
+next line of its scan just runs, as always. It finishes the computation it
+started, still carrying epoch 12, and tries to write the result into the
+slot. The cache compares the epoch on that write against its own counter,
+sees 12 where it now expects 13, and rejects it — not because some other
+node's fresher result already beat it there, but because the cache had
+already, entirely on its own, decided anything tagged epoch 12 was too old
+to trust, whether or not anyone ever finishes computing epoch 13. This is
+exactly what a **fencing token** is: a number — here, the epoch — that
+increases whenever the resource's own bookkeeping considers a holder's
+claim to have lapsed, checked against whatever the lease protects before
+any write is accepted. The pause itself is still unavoidable; the epoch
+check only ensures it can no longer make the cache accept a computation
+the system already stopped trusting.
 
 ## Knowledge, Truth and Lies
 

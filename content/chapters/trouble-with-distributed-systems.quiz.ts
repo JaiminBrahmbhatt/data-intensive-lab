@@ -88,16 +88,16 @@ export const troubleWithDistributedSystemsQuizQuestions: QuizQuestion[] = [
   {
     id: "dist-process-pause-fencing",
     prompt:
-      "In the chapter's job-scheduler example, what goes wrong when Worker A's process is paused during a VM live migration, and how does a fencing token fix it?",
+      "In the chapter's cache-recompute example, what causes epoch 12's write to be rejected, and how does a fencing token fix it?",
     choices: [
-      "Worker A's lease on task #482 expires unnoticed during the pause, the queue service reassigns the task to Worker B, and Worker A later resumes and reports the task complete anyway; a fencing token — a number that increases with each new lease — lets the system reject Worker A's now-stale completion report because it carries an outdated token",
-      "The pause causes Worker A's process to crash permanently, so no conflict is possible",
-      "Fencing tokens work by making pauses physically impossible on virtualized infrastructure",
-      "The fencing token is a timestamp that Worker A checks against its own clock before resuming",
+      "While the node was frozen by a GC pause, its lease's TTL simply expired and the cache itself advanced its internal epoch to 13, marking the slot stale — with no other node ever taking over the job; when the frozen node resumes and tries to write its epoch-12 result, the cache rejects it because the epoch it's carrying no longer matches",
+      "A second node took over the recompute while the first was paused, finished first, and its result is what blocks the first node's write",
+      "The pause causes the node's process to crash permanently, so no conflicting write is possible",
+      "The fencing token is a timestamp the node checks against its own clock before resuming",
     ],
     correctIndex: 0,
     explanation:
-      "Worker A has no way of knowing it was paused, so it finishes its work and reports completion as if nothing happened, even though its lease was already reassigned to Worker B. A fencing token attached to each lease grant lets the resource itself detect and reject the stale request, since Worker A's token is no longer the current one.",
+      "There is no second actor in this example — the cache's own bookkeeping advances the epoch on its own once the lease goes silent, because it can no longer tell whether the holder is still working. The paused node has no way of knowing this happened, so it finishes and tries to write anyway; the epoch (the fencing token) attached to its stale lease no longer matches the cache's current counter, so the write is rejected regardless of whether anyone else ever recomputes the value.",
   },
   {
     id: "dist-byzantine-vs-crash",
