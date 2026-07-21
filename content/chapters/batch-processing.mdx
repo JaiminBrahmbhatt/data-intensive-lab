@@ -1,0 +1,263 @@
+import { MapReduceVisualizer } from "@/components/visualizations/MapReduceVisualizer";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { batchProcessingQuizQuestions } from "./batch-processing.quiz";
+import { batchProcessingFlashcards } from "./batch-processing.cards";
+
+Every system discussed so far has been an **online** system: a client sends
+one request, waits, and gets one response back, and the whole point is
+keeping that round trip fast. This chapter is about a different shape of
+work entirely — **batch processing**, where a job takes a bounded, already-
+collected set of input data, runs for anywhere from seconds to hours with
+nobody waiting on the other end of a socket, and produces output that gets
+consumed later, by another job or by a person looking at a report the next
+morning. Nobody is blocked on a batch job the way a user is blocked on a
+page load, which frees these systems to optimize for a completely different
+metric: not the latency of any single operation, but the total throughput
+of grinding through an entire dataset. That shift in what's being optimized
+turns out to justify a genuinely different set of tools, from a handful of
+Unix commands chained together on one machine, up to frameworks that
+spread the same computation across thousands of machines at once.
+
+## Batch Processing with Unix Tools
+
+**Simple log analysis with Unix tools.** Say a team wants to know which
+test file has been failing most often in the last week of continuous-
+integration runs, so they know where to focus their attention before the
+next release. Every CI run appends one line per test result to a shared,
+plain-text log, in a fixed, whitespace-separated format:
+
+```
+2026-07-14T09:12:03Z build-4471 tests/auth_test.py FAIL
+2026-07-14T09:12:04Z build-4471 tests/billing_test.py PASS
+2026-07-14T09:15:41Z build-4472 tests/auth_test.py FAIL
+2026-07-14T09:15:52Z build-4472 tests/upload_test.py PASS
+```
+
+Answering "which test file fails most" doesn't require writing a program.
+It falls out of chaining a handful of small, general-purpose commands:
+
+```
+grep FAIL ci.log | awk '{print $3}' | sort | uniq -c | sort -nr | head -5
+```
+
+Each stage does exactly one narrow thing and hands its output straight to
+the next stage as a stream of lines. `grep FAIL` throws away every line
+that isn't a failure. `awk '{print $3}'` keeps only the third
+whitespace-separated field on each remaining line — the test file path —
+discarding the timestamp and build id. `sort` then arranges those file
+paths alphabetically, which matters only because of what comes next:
+`uniq -c` collapses consecutive identical lines into a single line prefixed
+with a count, and it only notices lines are identical if they're already
+sitting next to each other, which is precisely what the preceding `sort`
+guaranteed. A second `sort -nr` orders those counts from highest to
+lowest, and `head -5` keeps just the top five. None of these five programs
+was written with the others in mind, and none of them knows anything about
+continuous integration, test files, or what the log format means beyond
+"lines of text with fields separated by whitespace." That's what makes the
+pipeline reusable: the exact same chain, with different field numbers and
+a different filter, answers "which user agent shows up most in a web
+server's access log" or "which warehouse zone had the most inventory
+scans" just as well, because none of the tools were ever specialized to
+the test-log case in the first place.
+
+**The Unix philosophy.** That reusability is not an accident; it's the
+direct payoff of a design principle older than any of these specific
+tools: each program should do one job well, every program's output should
+be usable as another program's input, and the common interchange format
+for that input and output should be plain, line-oriented text rather than
+some tool-specific binary layout. Because every tool speaks the same
+lowest-common-denominator format, `sort` doesn't need to know that its
+input came from `grep`, and `uniq` doesn't need to know its input will
+feed into another `sort` — each one only has to honor the shared contract
+of "lines in, lines out." The pipe connecting them also isn't just
+syntactic sugar for "run these one after another and pass along the
+result": on most systems, a pipeline runs all of its stages as separate
+processes concurrently, streaming data through fixed-size buffers, so
+`grep` can be filtering line 50,000 while `sort` is still working through
+line 10,000 rather than waiting for `grep` to finish the entire file
+first. That streaming, incremental-composition style is powerful, but it's
+also bounded by the machine it runs on: `sort` needs to see every line
+before it can guarantee output order, `ci.log` has to physically fit
+somewhere this one machine can read it, and if the file grows past what
+one machine's disk and CPU can process in a reasonable time, no amount of
+clever piping fixes that. Solving that ceiling — spreading the same kind
+of computation across many machines instead of one — is what motivated
+MapReduce.
+
+## MapReduce and Distributed Filesystems
+
+**Job execution.** A MapReduce job starts from input that already lives
+spread across many machines, broken into fixed-size chunks and replicated
+by a distributed filesystem, so no single machine holds the whole dataset
+and no single disk failure loses any of it. The scheduler tries to run
+each mapper task on a machine that already holds a local copy of the chunk
+it needs — "data locality" — so the (usually much larger) raw input never
+has to cross the network at all; only the mapper's much smaller output
+does. Each mapper runs the map function once per input record, entirely
+independently of every other mapper, and writes its output to local disk,
+partitioned by key. The shuffle phase then transfers each partition across
+the network to the one reducer responsible for that range of keys, where
+the incoming records are sorted and merged so that every record sharing a
+key ends up adjacent and grouped together — the same job that a single
+`sort | uniq` pair did on one machine in the Unix example above, just
+executed across a whole cluster. Each reducer then runs the reduce
+function once per key, over that key's full group, and writes final
+results back to the distributed filesystem. Because mappers and reducers
+are just functions applied to their input with no side effects on shared
+state, a task that dies partway through — a machine crashing, a disk
+failing — can simply be re-run from the same input chunk on a different
+machine, without disturbing any other task or restarting the job from
+scratch. Try stepping through a small job below: eight input lines get
+mapped into `(url, 1)` pairs, shuffled into one bucket per distinct url,
+and reduced into a final count per url.
+
+<MapReduceVisualizer />
+
+**Reduce-side joins and grouping.** Batch jobs frequently need to combine
+two datasets that share a key but live in separate files — for instance, a
+large, continuously growing file of sensor readings (`device_id`,
+`timestamp`, `reading`) that needs to be joined against a much smaller
+file of device metadata (`device_id`, `install_location`,
+`last_calibrated`) so each reading can be reported alongside where the
+sensor is and when it was last calibrated. A reduce-side join handles this
+by having the map phase emit records from *both* input files keyed by the
+same `device_id`, tagged with which file each record came from. The
+shuffle phase then does the actual work of bringing every record for a
+given device — every one of its sensor readings and its single metadata
+row — to the same reducer, regardless of which file it originally came
+from or how the two files happened to be laid out on disk. The reducer
+receives that whole group at once, picks out the one metadata record, and
+attaches its fields onto every reading record in the group before writing
+the joined result out. This approach doesn't care how the two files are
+sized, ordered, or partitioned going in — the shuffle's grouping-by-key
+does all the reconciling — but that generality has a cost: the full
+metadata file gets copied through the shuffle right alongside the far
+larger readings file, even though the metadata barely changes and is tiny
+by comparison.
+
+**Map-side joins.** When one side of a join is small enough to fit
+entirely in memory on every mapper — a device metadata file with a few
+thousand rows is a reasonable case, next to a readings file with billions
+— paying for a full shuffle is unnecessary. Instead, the small file is
+distributed to every mapper ahead of time and loaded once into an
+in-memory hash table keyed by `device_id`. As each mapper then streams
+through its chunk of the large readings file, it looks up the matching
+metadata record directly out of that in-memory table and emits the
+already-joined output immediately — no shuffle and no reduce phase needed
+for the join itself, since the join finishes inside the map step. This is
+substantially cheaper whenever the size asymmetry holds, but it's not a
+free substitute for the reduce-side approach: it only works when one side
+truly fits in memory across every mapper, and if that smaller file grows
+past what a single machine can hold, the whole approach breaks and the job
+has to fall back to shuffling.
+
+**Output of batch workflows.** A batch job's output is rarely a single
+finished deliverable; more often it's a file (or set of files) written
+back to the distributed filesystem that becomes the input to the next job
+in a chain — one job builds an aggregated table, the next job reads that
+table and builds a report from it, and so on. Because the output is a full
+recomputation from fixed input rather than an incremental mutation of
+existing state, most systems only make a job's output visible once the
+entire job has finished successfully — commonly by writing to a temporary
+location and atomically renaming it into place — so a job that fails
+partway through never leaves a half-written result for a downstream job to
+accidentally consume. That same property makes batch jobs comparatively
+forgiving to fix: if the code that produced last week's report had a bug,
+the usual remedy is just to correct the bug and rerun the whole job
+against the same input, rather than trying to patch a live, partially
+wrong dataset in place the way an online system's write history often
+demands.
+
+**Comparing MapReduce to distributed databases.** It's tempting to see a
+MapReduce-style batch system and a distributed database as competing
+answers to the same question, but they're built for different jobs.
+A database is optimized around many small, independent operations — a
+single row read or write, arriving continuously, expected to complete in
+milliseconds — and usually expects data to conform to a schema before it's
+written. A batch system is optimized around the opposite shape of
+workload: one enormous operation that touches most or all of a dataset at
+once, running as arbitrary code rather than a fixed query language, and
+tolerating a machine failing mid-job by simply re-running the one task
+that was lost. A batch job also typically reads raw files and only
+imposes structure on them as it processes them — "schema-on-read" —
+rather than requiring that structure to be validated up front the way most
+databases require at write time. Neither one is strictly better: a
+database that tried to scan and rewrite its entire contents on every
+update would be unworkably slow for point lookups, and a batch system
+forced to answer one-row-at-a-time queries with millisecond latency would
+be paying enormous per-operation overhead for a guarantee it was never
+designed to give cheaply.
+
+## Beyond MapReduce
+
+**Materialization of intermediate state.** Chaining MapReduce jobs — one
+job's output directory becomes the next job's input directory — works,
+but it means every hop between jobs pays the full cost of serializing data
+to disk, replicating it across the distributed filesystem, and having the
+next job read it all back in again, even when that intermediate data is
+consumed by exactly one downstream job seconds later and never looked at
+by anything else. A pipeline with ten stages chained this way pays that
+write-replicate-read tax nine separate times purely to move data between
+its own stages. Later dataflow engines address this by representing an
+entire multi-stage pipeline as a single job graph up front, rather than as
+a sequence of independent jobs glued together after the fact — with that
+whole-graph view, the engine can keep intermediate results in memory or on
+local disk between stages instead of writing them through the replicated
+filesystem every time, only falling back to a full durable write when a
+stage's output genuinely needs to survive a machine failure or be reused
+much later. The output is the same as chaining separate MapReduce jobs
+would have produced; it's the cost of getting there that drops, because
+the scheduler can now see the whole pipeline and avoid redundant
+materialization it previously had no way to know was avoidable.
+
+**Graphs and iterative processing.** Some computations don't fit the
+"one map, one reduce, done" shape at all. Algorithms like PageRank,
+shortest-path search, and finding connected components in a graph all work
+by repeating the same step over and over — each node looks at messages
+sent to it by its neighbors, updates its own state, and sends new messages
+back out — continuing until nothing changes anymore. Running that as a
+chain of ordinary MapReduce jobs means writing the *entire* graph back out
+to the distributed filesystem after every single round and reading it all
+back in fresh at the start of the next one, even though, in a typical
+round, only a small fraction of the nodes' state actually changed. Graph
+processing frameworks built around a "think like a vertex" model avoid
+this by keeping the graph's structure resident across the whole
+computation and organizing execution into a sequence of synchronized
+rounds, usually called supersteps: on each superstep, every node processes
+the messages it received on the previous superstep, updates its own
+state, and optionally sends new messages to its neighbors for the next
+round. A node that receives no messages and has nothing new to say simply
+stays idle for that superstep, and the whole computation terminates
+automatically once every node reports it has nothing left to send —
+without ever needing the entire graph to be rewritten to disk between
+rounds, and without the programmer having to hand-code a separate
+convergence check on top of the algorithm itself.
+
+**High-level APIs and languages.** Hand-writing map and reduce functions
+for every job gets repetitive fast — a join, for instance, is essentially
+the same handful of steps regardless of which two datasets are involved —
+and repetitive code is exactly the kind that's easy to get subtly wrong.
+The response, echoing a shift this book has already covered once for
+databases, has been higher-level, more declarative languages that sit on
+top of the batch execution model: instead of writing out the mechanics of
+a join by hand, an engineer describes *what* the job should produce — join
+these two datasets on this key, then aggregate by that other column — and
+a query planner decides *how* to actually execute it. That planner can
+make choices no hand-written job could easily make for itself, like
+picking between a map-side join and a reduce-side join based on the
+measured or estimated size of each input, and revisiting that choice
+automatically the next time the job runs against data whose size
+characteristics have shifted. That's the same separation of concerns that
+made SQL a durable interface over changing storage engines in earlier
+chapters, now applied to batch computation: describing the desired result
+instead of the exact steps to get there gives the underlying engine room
+to optimize in ways that stay invisible to whoever wrote the job.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="batch-processing" questions={batchProcessingQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="batch-processing" cards={batchProcessingFlashcards} reviews={[]} />
