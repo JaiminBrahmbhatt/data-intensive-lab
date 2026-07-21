@@ -1,0 +1,234 @@
+import { PartitioningRing } from "@/components/visualizations/PartitioningRing";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { partitioningQuizQuestions } from "./partitioning.quiz";
+import { partitioningFlashcards } from "./partitioning.cards";
+
+Replication, covered in the previous chapter, answers "how do we keep more
+than one copy of the same data safe?" **Partitioning** (also called
+sharding) answers a different question: once a dataset or a write workload
+has grown past what a single machine can hold or handle, how do we split it
+into smaller pieces and spread those pieces across many machines? Each piece
+is called a partition (or shard), and, crucially, each individual record
+still lives on exactly one partition (ignoring replicas of that partition).
+Splitting the data this way is what lets both storage volume and query
+throughput scale roughly linearly by adding more machines, rather than
+being capped by whatever a single node can hold in memory or on disk.
+
+## Partitioning and Replication
+
+Partitioning and replication are separate mechanisms that almost always get
+combined in practice. A database with, say, twelve partitions spread across
+six nodes doesn't put a whole, unreplicated partition on one node and call
+it done — each partition also gets replicated, typically as its own
+independent leader-follower group, so that losing a single node doesn't
+mean losing a twelfth of the entire dataset. A common layout has each node
+acting as the leader for some of its partitions and a follower for others'
+partitions, spreading both write responsibility and read capacity evenly
+rather than concentrating either on one machine. From the perspective of
+this chapter, the interesting question is purely how records get assigned
+to partitions in the first place; which node holds the leader replica of a
+given partition and how that leader propagates changes to its followers is
+exactly the replication machinery from the previous chapter, applied
+independently to each partition.
+
+## Partitioning of Key-Value Data
+
+The starting problem for any partitioning scheme is: given a record's key,
+which partition does it belong on? Two approaches dominate.
+
+**By key range.** One straightforward scheme assigns each partition a
+contiguous range of keys — partition 1 might hold everything from `"a"`
+through `"guava"`, partition 2 everything from `"guavb"` through `"peach"`,
+and so on, with the ranges themselves adjusted over time to keep the data
+in each roughly balanced. The obvious benefit is that range queries — "give
+me every record with a key between X and Y" — stay cheap, because the
+records involved sit contiguously on one or a small number of partitions
+rather than being smeared unpredictably across every partition in the
+cluster. The cost shows up whenever the write pattern itself is bunched
+around one part of the key range rather than spread evenly. Consider a
+system that keys sensor readings by timestamp: every new reading is, by
+definition, timestamped "now," so every write in a given moment lands on
+whichever single partition currently owns the newest slice of the range,
+no matter how many partitions the cluster actually has. One common fix is
+to prefix the timestamp with something that varies independently, like a
+sensor ID, so writes naturally scatter across partitions instead of
+piling onto whichever one currently owns "now."
+
+**By hash of a key.** The alternative is to run each key through a hash
+function and assign the record to a partition based on the hash value
+rather than the key itself. Because a good hash function scatters
+similar-looking keys to wildly different outputs, this tends to spread
+write load far more evenly across partitions than key-range partitioning
+does for exactly the kind of sequentially-increasing or clustered keys
+described above. The price is that range queries stop being cheap: two
+keys that were adjacent before hashing can land on completely unrelated
+partitions afterward, so a query like "every record between X and Y" now
+has to fan out and check most or all partitions rather than a
+contiguous few.
+
+A particularly effective way to implement hash partitioning is **consistent
+hashing**: rather than deciding partitions by taking a hash modulo the
+current node count (which would reassign nearly every key the moment a
+node is added or removed), both partitions and keys are placed onto
+positions around a fixed, circular hash space — a "ring." A key belongs to
+whichever partition owns the next position clockwise from the key's own
+hash. Adding or removing a partition on the ring only changes the
+assignment of the keys sitting between that partition and its nearest
+neighbor; every other key's ownership is untouched. That locality of
+change is what makes consistent hashing attractive for rebalancing,
+covered later in this chapter: growing or shrinking a cluster moves a
+proportionally small slice of the data rather than reshuffling everything.
+The ring below places a handful of nodes and keys by hash position — try
+adding or removing a node and watch how only the keys between it and its
+neighbor move, while everything else stays put.
+
+<PartitioningRing />
+
+**Skewed workloads and hot spots.** Neither range nor hash partitioning
+fully protects against every kind of skew, because hashing evens out load
+across *keys*, not across *access to any single key*. Picture a retailer
+running a flash sale where one specific product goes live at noon and
+every request to view, reserve, or purchase that item uses the same
+product-id key. No matter how well the hash function scatters keys in
+general, every one of those requests hashes to the identical value and
+therefore lands on the identical partition, which now absorbs a
+disproportionate share of the traffic while every other partition sits
+comfortably idle. The same shape of problem shows up whenever some
+identifier becomes disproportionately popular for a stretch of time — a
+single trending discussion thread, one breaking news article every reader
+is refreshing, or a restaurant that suddenly gets flooded with delivery
+orders because it was just featured on a local roundup. A system usually
+can't detect and fix this kind of skew automatically, because it depends
+on real-world demand rather than anything visible in the key distribution
+up front; the common mitigation is application-level, splitting the hot
+key into several sub-keys (appending a small random or round-robin suffix
+to the product id, for instance) and merging the results back together on
+read, trading a bit of read-side complexity for spreading the write load
+that a single key would otherwise concentrate on one partition.
+
+## Partitioning and Secondary Indexes
+
+Everything so far assumes lookups by primary key, where the partitioning
+scheme was designed around exactly that access pattern. Secondary
+indexes — indexes on some other field, like "find every order placed by
+this customer" or "find every listing with this color" — complicate the
+picture because the field being indexed usually isn't the field the data
+was partitioned by, so a single index entry can't simply live wherever the
+matching record happens to live.
+
+**Document-partitioned (local) indexes.** The simpler approach keeps each
+partition responsible only for indexing the records that already live on
+it — partition 3 maintains a secondary index covering only its own local
+records, with no knowledge of what's stored anywhere else. Writes stay
+efficient because updating a record only ever touches the one partition
+that owns it, index update included. Reads pay the price instead: a query
+against the secondary index (rather than the primary key) has no way to
+know in advance which partitions might hold matches, so it has to be sent
+to every partition, with each one searching its own local index and the
+results merged together afterward — a pattern usually called
+scatter-gather. Scatter-gather reads are notably more expensive and
+higher-latency than a single-partition lookup, and tail latency
+compounds badly, since the overall query can't finish faster than its
+single slowest partition.
+
+**Term-partitioned (global) indexes.** The alternative constructs one
+logical index that itself gets partitioned — not by the primary record
+key, but by the term being indexed. A global index for "color" might put
+every entry for `color:red` on one partition and every entry for
+`color:blue` on another, regardless of which partition the underlying
+records themselves live on. This makes reads cheaper: a query for a
+specific term goes straight to the one (or few) partitions that hold
+entries for that term, no fan-out required. The tradeoff moves to the
+write path instead — a single write to a record can touch a term whose
+index entries live on a different partition than the record itself, and
+sometimes several terms spread across several different partitions,
+which means one logical write can turn into multiple physical writes to
+different partitions. Because those writes can't always land atomically
+together, global indexes are frequently updated asynchronously, meaning
+a newly written record might take a brief, visible interval before it
+shows up in a query against the index.
+
+## Rebalancing Partitions
+
+A cluster's shape changes over time — nodes get added to handle growth,
+removed after a failure, or replaced during routine maintenance — and
+**rebalancing** is the process of moving partitions between nodes to keep
+load reasonably even as that shape changes.
+
+**Strategies.** A few common approaches trade off differently. Fixing the
+number of partitions once, at cluster creation, and simply reassigning
+whole partitions to different nodes as the node count changes keeps
+rebalancing conceptually simple: a partition's boundaries never move,
+only which node currently hosts it does, so moving a partition is just
+copying data and flipping ownership. The downside is choosing that number
+up front — too few partitions per node limits how finely load can be
+balanced, while too many adds bookkeeping overhead, and a dataset that
+grows far beyond what was originally anticipated is stuck with the
+original count. Dynamic partitioning fixes that by letting the system
+split a partition once it grows past a size threshold and merge shrinking
+partitions back together, similar in spirit to how a B-tree splits and
+merges pages, so the partition count grows and shrinks with the data
+rather than being fixed in advance. A third approach ties the partition
+count to the node count directly — each node gets a fixed number of
+partitions regardless of overall dataset size — so adding a node picks up
+roughly its fair share by giving it that same fixed number of new,
+smaller partitions, splitting them off from existing ones.
+
+**Automatic vs. manual rebalancing.** Separately from which strategy
+decides the target layout, a system has to decide who pulls the trigger
+on actually moving data. Fully automatic rebalancing is convenient — the
+system detects imbalance and starts moving partitions with no operator
+involvement — but it's also risky precisely because it's automatic:
+rebalancing is itself a heavy, network- and disk-intensive operation, and
+an automated system reacting to what looks like a slow or unhealthy node
+can start shuffling data at the worst possible time, compounding a
+transient problem (a temporarily slow node, or a brief network blip) into
+a much bigger one by moving load onto other nodes while the situation is
+still unclear. A common middle ground keeps the *proposal* automatic —
+the system computes and suggests a new layout — while leaving the actual
+*execution* to a human operator's confirmation, trading a bit of
+responsiveness for a safety check against rebalancing at the wrong moment.
+
+## Request Routing
+
+Once data is spread across partitions, a client needs a way to figure out
+which node to actually talk to for a given request — a problem usually
+called **service discovery** in the broader sense, and **request
+routing** in the specific context of a partitioned database. Three
+patterns cover most systems: a client can send its request to any node at
+random, relying on that node to forward the request to whichever node
+actually owns the relevant partition; requests can go through a dedicated
+routing tier that tracks partition ownership and forwards accordingly;
+or clients can be made partition-aware themselves, tracking the current
+partition layout directly and sending each request straight to the right
+node without an extra hop. That third option is the fastest, since it
+skips any indirection, but it also means every client needs to learn about
+layout changes as they happen, usually by subscribing to updates from a
+coordination service. Whichever pattern is used, the routing information
+has to be kept in sync as partitions split, merge, or move between nodes
+during rebalancing — many systems lean on a separate coordination service
+to track the authoritative mapping from partition to node and propagate
+changes to whichever component (nodes, routing tier, or clients) needs to
+know.
+
+**Parallel query execution.** Simple point lookups and writes touch
+exactly one partition and route cleanly through any of the patterns
+above. Analytic queries that aggregate across the whole dataset — "total
+sales by region for the last quarter," spanning every partition — need
+something more: the query has to be broken into pieces that each run
+against their own partition in parallel, with the partial results
+combined into a single answer afterward. This is the same scatter-gather
+shape seen earlier with document-partitioned secondary indexes, but
+applied to general-purpose analytic queries rather than index lookups,
+and it's the execution model that lets a query engine spread heavy
+aggregation work across an entire cluster instead of pulling all the raw
+data back to one place and aggregating it there.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="partitioning" questions={partitioningQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="partitioning" cards={partitioningFlashcards} reviews={[]} />
