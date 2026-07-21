@@ -47,13 +47,14 @@ records involved sit contiguously on one or a small number of partitions
 rather than being smeared unpredictably across every partition in the
 cluster. The cost shows up whenever the write pattern itself is bunched
 around one part of the key range rather than spread evenly. Consider a
-system that keys sensor readings by timestamp: every new reading is, by
-definition, timestamped "now," so every write in a given moment lands on
-whichever single partition currently owns the newest slice of the range,
-no matter how many partitions the cluster actually has. One common fix is
-to prefix the timestamp with something that varies independently, like a
-sensor ID, so writes naturally scatter across partitions instead of
-piling onto whichever one currently owns "now."
+logging pipeline that keys ingested log entries by the time they arrived:
+every new entry is, by definition, ingested "now," so every write in a
+given moment lands on whichever single partition currently owns the
+newest slice of the range, no matter how many partitions the cluster
+actually has. One common fix is to prefix the ingestion timestamp with
+something that varies independently, like the id of the service or host
+that produced the log entry, so writes naturally scatter across
+partitions instead of piling onto whichever one currently owns "now."
 
 **By hash of a key.** The alternative is to run each key through a hash
 function and assign the record to a partition based on the hash value
@@ -112,7 +113,7 @@ that a single key would otherwise concentrate on one partition.
 Everything so far assumes lookups by primary key, where the partitioning
 scheme was designed around exactly that access pattern. Secondary
 indexes — indexes on some other field, like "find every order placed by
-this customer" or "find every listing with this color" — complicate the
+this customer" or "find every listing in this category" — complicate the
 picture because the field being indexed usually isn't the field the data
 was partitioned by, so a single index entry can't simply live wherever the
 matching record happens to live.
@@ -134,11 +135,12 @@ single slowest partition.
 
 **Term-partitioned (global) indexes.** The alternative constructs one
 logical index that itself gets partitioned — not by the primary record
-key, but by the term being indexed. A global index for "color" might put
-every entry for `color:red` on one partition and every entry for
-`color:blue` on another, regardless of which partition the underlying
-records themselves live on. This makes reads cheaper: a query for a
-specific term goes straight to the one (or few) partitions that hold
+key, but by the term being indexed. Picture an online marketplace
+indexing listings by category: a global index would put every entry for
+`category:electronics` on one partition and every entry for
+`category:furniture` on another, regardless of which partition the
+underlying listing records themselves live on. This makes reads cheaper:
+a query for a specific term goes straight to the one (or few) partitions that hold
 entries for that term, no fan-out required. The tradeoff moves to the
 write path instead — a single write to a record can touch a term whose
 index entries live on a different partition than the record itself, and
