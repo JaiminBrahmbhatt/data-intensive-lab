@@ -1,26 +1,20 @@
-This is a Next.js app for interactively learning [Designing Data-Intensive
-Applications](https://dataintensive.net/), bootstrapped with
-[`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Data-Intensive Lab
 
-## Getting Started
+An interactive web app for learning distributed-systems and data-systems
+concepts, based on the ideas in *Designing Data-Intensive Applications*. Each
+chapter pairs a written explanation with hand-built interactive
+visualizations, a quiz, and flashcards. Sign in with Google (optional) to
+sync your progress across devices.
 
-First, run the development server:
+## Local development
 
 ```bash
+npm install
+cp .env.local.example .env.local   # then fill in your Supabase values
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open [http://localhost:3000](http://localhost:3000).
 
 ## Supabase setup (one-time, manual)
 
@@ -31,17 +25,37 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 4. Copy Project Settings → API → Project URL and anon public key into
    `.env.local` (see `.env.local.example`).
 
-## Learn More
+## Commands
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run dev     # start the dev server
+npm test        # run the test suite (vitest)
+npm run build   # production build
+npm run lint    # lint
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Project structure
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+app/                  Next.js App Router routes (pages, auth callback)
+components/           quiz, flashcards, auth, layout, and visualization components
+content/chapters/     one .mdx + .quiz.ts + .cards.ts per chapter
+lib/                  Supabase clients, progress sync
+supabase/migrations/  SQL schema for progress sync
+```
 
-## Deploy on Vercel
+## Deploy to Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Push this repo to GitHub.
+2. In the Vercel dashboard, import the GitHub repo.
+3. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as
+   Vercel project environment variables (same values as `.env.local`).
+4. In Supabase, add your Vercel production URL (and any preview URLs
+   you want to support) to Authentication → URL Configuration →
+   Redirect URLs, as `https://<your-domain>/auth/callback`.
+5. Deploy.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## About the book PDF
+
+The site links out to an external copy of the Kleppmann book PDF from the
+footer rather than hosting it, for copyright reasons.
