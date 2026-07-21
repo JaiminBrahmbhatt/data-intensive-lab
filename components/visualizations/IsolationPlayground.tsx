@@ -262,7 +262,7 @@ export function IsolationPlayground() {
           </span>
         </div>
 
-        <p className="text-sm min-h-[2.5rem]">
+        <p className="text-sm min-h-[2.5rem]" aria-live="polite" aria-atomic="true">
           {started ? (
             <>
               <span className="font-mono text-xs mr-2 text-neutral-500 dark:text-neutral-500">
@@ -312,6 +312,8 @@ export function IsolationPlayground() {
               ? "bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-400"
               : "bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-400"
         }`}
+        aria-live="polite"
+        aria-atomic="true"
       >
         {!started
           ? "No steps played yet."
