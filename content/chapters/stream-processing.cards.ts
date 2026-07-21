@@ -14,10 +14,10 @@ export const streamProcessingFlashcards: Flashcard[] = [
       "A system that sits between event producers and consumers, buffering events so producers don't need to know who is listening and slow or offline consumers don't block producers.",
   },
   {
-    id: "consumer-group",
-    term: "Consumer group",
+    id: "windowing-strategies",
+    term: "Windowing strategies",
     definition:
-      "A set of worker processes that split one logical consumer's subscription between them, letting that consumer scale across machines without any worker processing the same event twice.",
+      "Tumbling windows are fixed-size and non-overlapping; sliding windows are also fixed-size but overlap by advancing in steps smaller than their size; session windows have no fixed size and instead stay open until the gap since the last event exceeds a threshold.",
   },
   {
     id: "partitioned-log",

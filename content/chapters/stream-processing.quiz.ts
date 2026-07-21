@@ -16,18 +16,18 @@ export const streamProcessingQuizQuestions: QuizQuestion[] = [
       "The chapter frames the shift as moving from a bounded pile of data with a beginning and an end to an unbounded, ongoing sequence of events that a processor reacts to as they arrive.",
   },
   {
-    id: "sp-broker-decoupling",
+    id: "sp-windowing-strategies",
     prompt:
-      "In the food-delivery order-status example, why does the chapter say a message broker is useful even though the driver-pay calculator and the customer's live map could each connect directly to the order-taking service?",
+      "A team wants to group each warehouse worker's scans into one continuous shift-segment, without knowing ahead of time how long that segment will last. Per the chapter's windowing-strategies discussion, which window type fits, and why?",
     choices: [
-      "The broker buffers events and lets multiple independent consumers each receive what they need without the order-taking service having to know who's listening or being slowed down by a slow consumer",
-      "A broker is required because HTTP cannot deliver more than one message to more than one recipient",
-      "The broker's only job is to guarantee messages are delivered in alphabetical order",
-      "Direct point-to-point delivery is actually faster and the broker is used purely for logging purposes",
+      "A session window, since it has no fixed size and stays open as long as events keep arriving within some maximum gap of each other, closing once that gap is exceeded",
+      "A tumbling window, since it is fixed-size and non-overlapping, which guarantees every scan lands in the correct shift",
+      "A sliding window, since sliding windows are defined as having no size limit at all",
+      "None of the chapter's windowing strategies can group events without a predetermined size",
     ],
     correctIndex: 0,
     explanation:
-      "The broker decouples producers from consumers: it absorbs the mismatch between how fast events are produced and how fast (or reliably) each consumer can keep up, without either side needing to coordinate directly.",
+      "The chapter describes session windows as abandoning a fixed size entirely and instead staying open based on activity, closing once the gap since the last event exceeds a threshold — exactly what's needed to group a shift's scans without knowing its length in advance, unlike tumbling or sliding windows which are both fixed-size.",
   },
   {
     id: "sp-partitioned-log-offsets",
