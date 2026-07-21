@@ -1,0 +1,238 @@
+import { UnbundlingDiagram } from "@/components/visualizations/UnbundlingDiagram";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { futureOfDataSystemsQuizQuestions } from "./future-of-data-systems.quiz";
+import { futureOfDataSystemsFlashcards } from "./future-of-data-systems.cards";
+
+Every chapter so far has looked at one layer of a data system mostly in
+isolation: how a single storage engine lays out bytes on disk, how
+replication and consensus keep several copies honest, how batch and stream
+processors turn raw events into something more useful. Real applications are
+never built from just one of these layers — they're built by wiring several
+together, and that wiring is where a lot of a system's actual correctness,
+and a lot of its actual ethical weight, ends up living. This closing chapter
+steps back from any single technology to ask three more structural
+questions: how do the specialized tools an application depends on stay in
+agreement with each other, what does "correct" even mean once several
+independently-operated pieces are collaborating on one outcome, and what
+obligations follow from being the one deciding what to build with all of
+this.
+
+## Data Integration
+
+**Combining specialized tools by deriving.** No single storage engine is
+good at everything simultaneously — the layout that makes a relational
+database excellent at point lookups and range scans is a poor fit for
+full-text search, and the layout that makes an analytics warehouse fast at
+scanning a year of history is a poor fit for reading a single row's latest
+value. So realistic applications end up depending on several specialized
+systems side by side, and the real question "data integration" answers is
+not which one system to pick, but how those several systems stay in
+agreement about the same underlying facts. The naive approach — application
+code that, on every write, issues one call to the primary database, a second
+to a search index, and a third to an analytics store — looks fine until one
+of those calls fails after another has already succeeded: the search index
+now claims a fact the primary database disagrees with, and nothing detects
+the drift until a customer notices. The systems didn't fail individually;
+the *coordination* between them was never made atomic in the first place.
+The more robust pattern, covered from the producer's side in the previous
+chapter, is to designate one place — often a partitioned, append-only log —
+as the single point where facts get written and ordered, and have every
+other system derive its own state by consuming that log rather than
+receiving a separate, uncoordinated write. Because every consumer is
+replaying the same ordered sequence of facts, two derived systems can never
+permanently disagree about what happened, even if one of them is currently
+seconds or hours behind the other — falling behind just means having more of
+the log left to replay, not having received a different, conflicting version
+of events. A team that needs to keep five specialized stores in sync doesn't
+need ten hand-written pairwise synchronization jobs; it needs each of the
+five subscribing independently to one shared log.
+
+## Unbundling Databases
+
+**Composing storage technologies.** A conventional single database bundles
+several jobs into one program: it maintains the primary storage, keeps any
+secondary indexes current, may keep a query cache warm, and replicates
+changes to standbys — and it does all of that synchronously, inside the same
+write path, every time a row changes. Unbundling is the idea of taking that
+bundle apart: instead of one program owning storage, indexing, and caching
+all at once, each of those becomes its own independently-run system, and
+what keeps them coherent with each other is the same log-derivation pattern
+from the previous section, not a single program's internals. The diagram
+below is a small concrete version of this, built around a neighborhood
+lending library: one append-only log of `BookAdded`, `CheckedOut`, and
+`Returned` events sits at the center, and four differently-optimized views
+are built by replaying it — a full-text search index over titles and
+authors, an in-memory cache of which copies are free right now, a wide
+analytics table for month-over-month circulation trends, and a per-member
+view of current loans. None of the four talks to any of the others, and none
+of them is authoritative — the log is. If the analytics table's storage
+fails outright, it's rebuilt by replaying history from the log, the same way
+a lost secondary index inside a conventional database gets rebuilt from
+primary data instead of being treated as unrecoverable.
+
+<UnbundlingDiagram />
+
+**Designing applications around dataflow.** Unbundling only pays off if the
+application built on top of these pieces is also designed around the same
+idea. An application that still queries the search index, the cache, and
+the primary store independently on every request — and then stitches the
+three answers together in request-handling code — has just moved the
+fragile coordination problem into its own read path instead of removing it.
+Designing around dataflow instead means application logic itself subscribes
+to the same kind of derived stream: rather than a service asking several
+other services a question every time it needs an answer, it maintains its
+own small, purpose-built view by consuming the events relevant to it, and
+answers questions from that local view. A branch's front-desk display that
+needs to show "14 copies checked out today" doesn't need to ask the primary
+database that question anew for every page load; it maintains a running
+count from the stream of `CheckedOut` events and just reads its own number.
+
+**Observing derived state.** That shift also changes what "reading data"
+means. A traditional query is a one-time request: ask a question, get a
+snapshot of the answer at that instant, and the connection between asker and
+system ends there. Once state is built by consuming a stream, it becomes
+natural to instead *subscribe* to the answer — to say "tell me whenever the
+count of available copies at this branch changes" rather than "tell me the
+count right now," and let updates arrive as they happen instead of forcing
+whoever wants the answer to keep re-asking on a timer. Observing derived
+state this way removes an entire category of staleness bugs that come from
+polling too slowly, without requiring the observer to poll faster.
+
+## Aiming for Correctness
+
+**The end-to-end argument.** It's tempting to assume that once the network,
+a load balancer, and the storage layer all report success, an operation
+truly succeeded — but each of those layers can only promise that *it* did
+its own job correctly, not that the operation succeeded in the sense the
+application actually cares about. Consider a photo-backup app: a user's
+phone uploads an image over a connection that already has its own retry and
+error-detection machinery built in at several layers, and the storage
+service on the other end reports "upload complete." That still isn't enough
+to know the photo was backed up correctly. A proxy in the middle could have
+silently re-encoded the image; a retried request could have written a
+truncated file that happened to pass every lower layer's checks, because
+those checks only ever verified their own hop, never the whole journey; a
+bug in a caching layer could have served back a slightly different file than
+the one sent. The only party that can actually verify success, in the sense
+the user cares about, is the application itself, at the two true endpoints:
+the phone computes a hash of the original photo before uploading, and after
+the upload the backup service computes a hash of what it actually stored and
+returns it, and only if those two hashes match does the app tell the user
+the backup genuinely succeeded. This is the **end-to-end argument**: a
+correctness guarantee that has to hold between the two endpoints of an
+operation can only truly be provided by those endpoints, because every layer
+in between is, by design, checking something narrower than the endpoints
+actually need checked. Networking is one domain where this shows up —
+transport-level error detection catches corrupted packets, but not a bug in
+an application-level encoder — but it's a general principle, not a
+networking-specific one, and it applies just as much to a payment flow that
+needs its own application-level idempotency key even though the queue
+delivering it already has at-least-once redelivery, or to the photo-backup
+example above.
+
+**Enforcing constraints.** Some correctness guarantees are about preventing
+two things from happening at once rather than verifying a single
+operation's integrity after the fact. Suppose a library has exactly one
+physical copy of a particular book left, and two members try to check it
+out within the same second from two different branch terminals — the
+constraint "a physical copy can only be checked out by one member at a
+time" has to be enforced somewhere, and if each branch terminal decides
+independently based on its own possibly-stale view of the count, both
+checkouts can succeed. In an unbundled, log-based design, the natural place
+to enforce that constraint is at the single point where events for a given
+copy get appended to the log and given their position in it: if all
+checkout attempts for that one copy are funneled through one ordering
+point — say, by routing every event about it to the same log partition —
+then whichever checkout event is appended first is unambiguously the one
+that succeeded, and a later, conflicting attempt arrives already knowing an
+earlier event came before it and can be rejected. The constraint holds not
+because every branch terminal is coordinating with every other terminal in
+real time, but because there's exactly one place where "what happened
+first" for that copy gets decided.
+
+**Timeliness and integrity.** It helps to separate two properties that are
+often lumped together as "consistency." **Timeliness** is about how
+promptly a system reflects a write that has already happened — if a copy is
+checked out and the availability cache doesn't reflect that for two
+seconds, that's a timeliness gap. **Integrity** is about whether the data
+is ever wrong, duplicated, or contradictory, regardless of how stale it is —
+if the availability cache eventually shows the correct count, but along the
+way a bug fed it the same `CheckedOut` event twice and it now perpetually
+overcounts checkouts by one, that's an integrity failure. Many derived views
+can tolerate a real timeliness gap without causing much harm: a search
+index that's five seconds behind the primary catalog rarely matters to
+anyone. Integrity failures are far less forgivable, because every other
+view that ever derives from the same log inherits the same corruption, and
+because the fix usually isn't a quick patch but a full replay of the log
+from before the bug was introduced — assuming the log itself still holds
+the correct, uncorrupted original events to replay.
+
+**Trust but verify.** Even a design that's correct on paper benefits from
+not simply assuming it stays that way in production. A library's
+operations team can periodically run a reconciliation job that recomputes
+the "copies currently checked out" count directly from a full replay of the
+log and compares it against what the live availability cache currently
+reports; if the two ever disagree, that's a concrete signal that something
+in the derivation pipeline — a dropped event, a bug in the consumer, a
+partition that silently stopped being consumed — is wrong, long before a
+member notices a copy stuck showing as available when it isn't. This habit
+of building in independent checks, rather than trusting a pipeline because
+its logic looked correct when it was written, is what lets an unbundled
+system built from several independently-operated pieces be trusted with
+real data at all.
+
+## Doing the Right Thing
+
+**Predictive analytics.** Once a system has years of an organization's own
+historical decisions sitting in a log, it becomes technically easy to train
+a model on that history and use it to predict, or even automate, similar
+decisions going forward — who gets approved for something, whose activity
+gets flagged as suspicious, what content gets shown to whom. The technical
+ease is exactly what makes this worth pausing over: a model trained on past
+decisions doesn't just learn the underlying pattern an organization
+intended, it also learns whatever bias was baked into those past decisions,
+and it can reproduce that bias at a speed and scale no individual human
+reviewer ever could. Worse, if the model's own predictions start feeding
+back into future training data — imagine a hypothetical screening tool
+whose past "flagged" outcomes become part of what future versions of the
+same tool are trained on — the model can end up reinforcing its own earlier
+judgments in a feedback loop, making an initial bias look like a validated
+pattern rather than an artifact worth questioning. None of this means
+predictive models shouldn't be built; it means the organization building
+one owes it real scrutiny: checking whether its outcomes differ unfairly
+across groups of people, giving affected people a way to see and contest an
+automated decision rather than treating the model's output as unappealable,
+and keeping a human in the loop for decisions with real consequences rather
+than treating full automation as the default goal just because it's
+achievable.
+
+**Privacy and tracking.** The same architecture that makes a product feel
+responsive — an event log capturing everything a user does, and derived
+views built from it to personalize what they see next — is, looked at from
+another angle, a detailed and continuously updated record of that person's
+behavior. Nothing about collecting that data has to be malicious for it to
+still be a real privacy cost: data gathered for one legitimate purpose, like
+detecting fraudulent activity, is often technically trivial to repurpose for
+something the person never agreed to, like ad targeting, precisely because
+it's already sitting in a log that anything else in the organization can
+subscribe to. The asymmetry is what makes this an ethical question rather
+than just a technical one: the organization can see the full shape of what
+it's collected and derived, while the person it's about usually has no
+equivalent visibility into what exists about them or where it's flowed.
+Treating restraint as a deliberate design choice — collecting only what a
+feature actually needs, keeping data scoped to the purpose it was collected
+for, and giving people real visibility into and control over what's held
+about them — matters precisely because the unbundled, log-centered
+architecture that makes rich personalization cheap to build is the very
+same architecture that makes pervasive tracking cheap to build; nothing
+about the technology itself enforces the difference between the two. That
+choice is made by the people building the system, not by the log.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="future-of-data-systems" questions={futureOfDataSystemsQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="future-of-data-systems" cards={futureOfDataSystemsFlashcards} reviews={[]} />
