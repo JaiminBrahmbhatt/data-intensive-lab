@@ -1,0 +1,250 @@
+import { StreamWindowVisualizer } from "@/components/visualizations/StreamWindowVisualizer";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { streamProcessingQuizQuestions } from "./stream-processing.quiz";
+import { streamProcessingFlashcards } from "./stream-processing.cards";
+
+The batch jobs from the previous chapter share one trait no matter how they're
+built: they run against a dataset that has a beginning and an end, and the job
+itself is finished once it reaches that end. A lot of the data an application
+cares about, though, never stops arriving — a new order gets placed, a sensor
+reports a reading, a user clicks a button — and waiting for a "batch" of that
+activity to become complete before processing it just means waiting
+arbitrarily long, or picking an arbitrary cutoff, before ever producing a
+result. **Stream processing** treats that ongoing activity as the primary
+object: individual, timestamped events, arriving continuously and indefinitely,
+processed as they arrive rather than after they've all been collected. That
+shift in shape — from "a bounded pile of data, gone once you've read it" to
+"an unbounded, ongoing sequence of things that happened" — is why streams need
+their own machinery for how events get transmitted, how they relate to the
+databases sitting next to them, and how a processor reasons about time when
+there's no guarantee events show up in the order they occurred.
+
+## Transmitting Event Streams
+
+**Messaging systems.** The simplest way to move a stream of events from
+whoever produces them to whoever needs to react to them is direct
+point-to-point delivery — a producer opens a connection and pushes events
+straight at a consumer. That works until the consumer is slower than the
+producer, is temporarily offline, or there's more than one consumer who needs
+the same events for different reasons. A **message broker** sits between
+producers and consumers to absorb exactly those problems: producers publish
+events to the broker without needing to know who, if anyone, is currently
+listening; consumers subscribe to the events they care about; and the broker
+takes on the job of buffering events that haven't been consumed yet, so a
+slow or briefly-offline consumer doesn't force the producer to slow down or
+drop data. Picture a food-delivery platform that emits an event every time an
+order changes status — `placed`, `picked_up`, `delivered` — and needs three
+completely different systems to react: one calculates the driver's pay once a
+delivery completes, one updates a live map for the customer, and one feeds a
+nightly demand-forecasting job. None of those three consumers should have to
+coordinate with the order-taking service directly, and none of them should be
+able to slow it down; the broker is what makes that decoupling possible.
+
+**Delivery semantics and consumer groups.** Brokers differ sharply in what
+happens to a message after it's delivered. Some (closer to a plain queue)
+remove a message once one consumer has acknowledged it, which is fine when
+exactly one downstream system should ever see a given event, but wrong the
+moment two independent systems both need it — the driver-pay calculator and
+the customer's live map both need every `delivered` event, and a message
+that vanishes after the first of them reads it would starve the other. Most
+brokers built for this case instead let multiple independent subscribers each
+receive their own full copy of the stream, while still supporting **consumer
+groups**: several worker processes that split one subscription's events
+between them, so a single logical consumer (say, "the driver-pay
+calculator") can be scaled across many machines without any of them
+processing the same event twice. Getting this right also means deciding what
+"delivered" means when a consumer crashes mid-processing — a broker that
+re-delivers a message whose acknowledgment never arrived guarantees the
+message isn't silently lost, but it also means the consumer's own processing
+logic has to tolerate seeing the same event more than once.
+
+**Partitioned logs.** A different family of systems — log-based message
+brokers — represents the stream itself as an append-only, ordered log split
+into **partitions**, and lets each consumer track its own position (an
+**offset**) within it rather than having the broker delete messages as they're
+read. Reading an event doesn't remove it from the log; it just advances that
+one consumer's own bookmark, which means the nightly demand-forecasting job
+and the live customer-map service can both read the exact same partition at
+their own pace — one nearly real-time, the other reprocessing a whole day's
+worth once every night — without interfering with each other at all. Splitting
+the log into partitions is also what lets a log-based broker scale past what
+one machine's disk or network link can sustain: each partition is an
+independent, append-only sequence, and a producer decides which partition an
+event lands in — commonly by hashing something like the order's restaurant
+ID — which guarantees every event for one restaurant stays in a single
+partition and therefore keeps its relative order intact, while restaurants A
+and B, landing on different partitions, have no ordering relationship to each
+other at all. That retained, replayable log is also what makes it practical
+to add a brand-new consumer months later — a new fraud-review tool, say — and
+have it read the platform's entire order history from the beginning, something
+a delete-on-read queue could never support once the original messages are
+gone.
+
+## Databases and Streams
+
+**Keeping systems in sync.** Most applications don't just have one database;
+a booking system for a co-working space might store its bookings in a
+relational database, but also need those same bookings searchable by desk
+name and neighborhood, and need aggregate occupancy numbers available to an
+analytics dashboard. Writing to all three every time a booking is created —
+the primary database, the search index, and the analytics store — from
+application code that fires off three separate writes is fragile: if the
+second write fails after the first succeeds, the search index and the
+database silently disagree about what bookings exist, and nothing detects
+that drift until a customer searches for a desk that's actually already
+taken. The systems have fallen out of sync not because either one is broken,
+but because "write the same fact to two places" was never made atomic.
+
+**Change data capture.** The more robust fix is to stop treating the extra
+writes as the application's job at all. Every general-purpose database
+already maintains an internal, ordered record of every change made to it —
+it has to, in order to recover correctly after a crash. **Change data
+capture (CDC)** taps into that existing internal record and republishes each
+row-level insert, update, and delete as an event on a stream, so the
+database becomes the single place bookings are actually written, and the
+search index, the analytics store, and anything else that needs to stay
+current simply subscribe to that stream of changes and apply them as they
+arrive. Because the stream is derived mechanically from changes the database
+itself already recorded, a downstream consumer that falls behind or crashes
+can simply resume from where it left off in the log and catch back up,
+instead of needing the application to somehow remember which writes it still
+owed to the search index. The tradeoff is that a CDC consumer is only ever
+as current as the lag between a row changing and that change reaching the
+stream — for a search index that's usually a fine few seconds of staleness,
+but it rules out CDC anywhere a stale read would be genuinely wrong, like
+briefly telling two different customers the same desk is free.
+
+**Event sourcing.** A related but distinct idea flips which record is
+considered the source of truth. A multiplayer chess app could store "the
+current position" of each game as a single mutable row that gets overwritten
+on every move — but it could instead store the immutable sequence of moves
+that were actually played, and treat the current board position as something
+*derived* by replaying that sequence from the start. That's **event
+sourcing**: the log of what happened is the primary, permanent record, and
+any "current state" — the board position, whose turn it is, which pieces
+each side has captured — is a view computed from that log, which can always
+be thrown away and rebuilt by replaying the events again. This buys the app
+things a single mutable row never could: a full move-by-move replay for
+spectators, the ability to add an entirely new derived view later (say, "how
+long did each player spend per move") by replaying the same historical log
+through new logic, without ever having stored that information explicitly
+the first time around.
+
+**State, streams, and immutability.** CDC and event sourcing are two routes
+to the same underlying realization: mutable state — a database row, a
+cached value, a chess board — is really just a compacted summary of every
+event that ever produced it, and an immutable, ordered log of those events
+is a more fundamental representation than the row it eventually collapses
+into. A database's current row is equivalent to "the log of every write to
+that row, folded down to the latest value and with everything before it
+discarded." Once that's true, "the row" and "the stream of changes to it"
+become two views of the same fact rather than two things that need to be
+kept in sync by hand — which is exactly the property change data capture and
+event sourcing each lean on, from opposite directions, to make the state and
+the stream trustworthy derivations of one another instead of two records
+that can quietly drift apart.
+
+## Processing Streams
+
+**Uses of stream processing.** Once events are flowing through a broker or a
+partitioned log, a **stream processor** is the piece of software that
+consumes them continuously and does something with each one as it arrives,
+rather than waiting for a batch to close. That "something" varies widely:
+raising an alert the moment a piece of monitoring equipment reports a reading
+outside its safe range, keeping a live occupancy count on a building's
+front-desk display updated as badge-swipe events stream in, incrementally
+maintaining a search index instead of rebuilding it from scratch, or
+computing a rolling metric — the last hour's average wait time at a hall
+elevator, say — that would be far too slow to answer by re-scanning history
+on every request. What ties these together is that the processor keeps a
+small amount of working state (a running count, a recent average, a set of
+values seen "recently") and updates that state incrementally, event by
+event, instead of recomputing it from nothing each time an answer is needed.
+
+**Reasoning about time.** A stream processor built around fixed **windows** —
+say, "how many scans happened per five-second interval" — has to decide which
+window an event belongs to, and that's where two different notions of time
+pull apart. **Event-time** is when something actually happened; **processing
+time** is when the stream processor happens to observe it. Those two clocks
+line up closely most of the time, but not always: a warehouse's handheld
+barcode scanners, for instance, work offline for most of a shift and only
+upload the scans they've buffered once a worker docks the device in a
+charging cradle, so a scan performed early in the shift might not reach the
+stream processor until hours after scans performed much later. If a window is
+assigned purely by processing time, that scan silently lands in the wrong
+bucket — grouped with whatever else happened to arrive around the same
+moment, rather than with the other scans from when it actually occurred. A
+stream processor that windows by event-time instead has to track a
+**watermark** — its best estimate of "no event with an earlier timestamp than
+this should still be outstanding" — and decide, for anything that shows up
+after that watermark has passed it by, whether it's close enough to still be
+folded into its rightful window (within some configured **allowed
+lateness**) or arrived too far behind to include, in which case it's simply
+dropped from that computation. The visualization below steps through exactly
+that: watch how a late-arriving scan gets flagged, and how changing the
+allowed-lateness threshold changes whether it survives.
+
+<StreamWindowVisualizer />
+
+**Windowing strategies.** Even once a processor commits to windowing by
+event-time, there's more than one way to carve up time into windows.
+**Tumbling windows** are fixed-size and non-overlapping — every scan falls
+into exactly one five-second bucket. **Sliding windows** are also fixed-size
+but overlap by design — a five-second window that advances every two and a
+half seconds means a single scan can count toward two windows at once, which
+is useful for a smoothly updating rolling average rather than one that jumps
+at hard five-second boundaries. **Session windows** abandon a fixed size
+entirely and instead group events by *activity*: a window stays open as long
+as events keep arriving within some maximum gap of each other, and closes
+the moment that gap is exceeded, which fits something like grouping a single
+worker's scans into one shift-segment without having to know ahead of time
+how long that segment will last.
+
+**Stream joins.** Just as batch jobs sometimes need to combine two datasets,
+a stream processor sometimes needs to combine two live streams, or a stream
+with something more static. A smart building might have one stream of hall
+"call" events (a button pressed on a given floor, requesting an elevator) and
+a separate stream of car-arrival events (an elevator car reaching a floor);
+computing "how long did each hall call actually wait" means joining a call
+event to whichever later car-arrival event answered it, matching by floor
+and direction, and that only works if the processor is willing to hold a
+call event in memory for some bounded window of time waiting for its
+matching arrival, rather than requiring both sides to show up at the exact
+same instant. This is a **stream-stream join**. A different shape shows up
+when one side barely changes: joining that same order-status stream from
+the delivery platform against a slow-moving table of restaurant metadata —
+its name, its neighborhood — to attach that context to every event without
+re-querying the restaurant database on each one. That's a **stream-table
+join**, and it works by keeping a continuously-updated local copy of the
+(small, slow-changing) table in memory, refreshed as the table itself
+changes, rather than trying to buffer and match two comparably-sized
+streams against each other the way a stream-stream join does.
+
+**Fault tolerance.** A stream processor is meant to run indefinitely, which
+means it will eventually be restarted after a crash, and it has to resume
+without either silently losing events or double-processing all of them.
+Going back to the delivery platform's partitioned log of order events: a
+consumer that only advances its recorded offset *after* it has durably
+applied an event's effects can restart from that saved offset and pick up
+exactly where it left off, re-reading at most the handful of events it
+hadn't finished when it crashed. That reprocessing is safe only if applying
+the same event twice produces the same result as applying it once — an
+**idempotent** write, like "set the pay-per-delivery total for order #4471
+to $6.20" rather than "add $6.20 to the running total" — because a
+non-idempotent operation replayed after a crash would silently inflate the
+result. Getting both the offset bookkeeping and the output write to agree on
+"did this event's effects actually take hold" — usually by making the offset
+update and the output write part of one atomic operation, or by relying on
+the idempotent write to make replays harmless either way — is what lets a
+stream processor guarantee each event's effect appears exactly once in the
+final result, even though the event itself might be received, and partially
+processed, more than once along the way.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="stream-processing" questions={streamProcessingQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="stream-processing" cards={streamProcessingFlashcards} reviews={[]} />
