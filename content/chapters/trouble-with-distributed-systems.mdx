@@ -1,0 +1,310 @@
+import { NetworkFaultInjector } from "@/components/visualizations/NetworkFaultInjector";
+import { Quiz } from "@/components/quiz/Quiz";
+import { FlashcardDeck } from "@/components/flashcards/FlashcardDeck";
+import { troubleWithDistributedSystemsQuizQuestions } from "./trouble-with-distributed-systems.quiz";
+import { troubleWithDistributedSystemsFlashcards } from "./trouble-with-distributed-systems.cards";
+
+Every earlier chapter has quietly leaned on an assumption this chapter
+finally pulls into the open: that a request eventually gets an answer,
+that a message sent is a message received, and that a clock reading on
+one machine means roughly the same thing as a clock reading on another.
+Replication, partitioning, and transactions all describe *what* a
+distributed database should do; none of them work unless the network,
+clocks, and processes involved behave at least roughly the way the
+algorithm assumes. This chapter covers the many specific ways that
+assumption breaks down — not as rare edge cases, but as the ordinary,
+everyday operating conditions any distributed system must be designed
+around from the start.
+
+## Faults and Partial Failures
+
+A single computer is comfortingly binary: it either executes your program
+correctly or it doesn't, and when it doesn't, the failure is usually total
+and obvious — the machine crashes, the process is killed, the disk read
+returns an error. A distributed system trades that simplicity for scale,
+and inherits a much messier failure mode instead: **partial failure**.
+Some machines in a ten-node cluster can be healthy and responsive while
+others are unreachable, slow, or silently misbehaving, and the healthy
+nodes usually have no reliable way to tell, at the moment they need to
+know, which category any particular unresponsive node falls into. A
+request you sent a moment ago might have succeeded before the remote
+machine died, might have failed to arrive at all, or might still be
+queued somewhere waiting to be processed — from where you're standing,
+all three look identical: silence.
+
+**Cloud computing and supercomputing.** Two engineering cultures have
+grown up around this problem, shaped by different cost structures.
+High-performance computing, the world of large scientific simulations run
+on tightly coupled supercomputer clusters, has historically treated any
+node failure as fatal to the whole computation: nodes depend on each
+other so tightly (often via low-level message-passing libraries) that
+there's little value in trying to keep going around a broken piece — the
+standard response is to checkpoint progress periodically and, on failure,
+halt the entire job and restart from the last checkpoint, treating a
+partial failure as equivalent to a total one by policy. Commodity cloud
+infrastructure assumes the opposite starting condition: services are built
+from large numbers of comparatively inexpensive, virtualized, frequently
+migrated machines, so at any given moment across a large enough fleet,
+*something* is nearly always in a degraded or failed state. A system built
+this way has no choice but to treat individual node failure as a routine,
+continuous background condition tolerated through redundancy and retries,
+rather than an exceptional event that halts everything. That difference in
+posture — stop-the-world on any failure versus stay-up despite constant,
+low-level failure — shapes essentially every design decision covered in
+the rest of this chapter.
+
+## Unreliable Networks
+
+Most of the distributed systems this book is concerned with are
+**shared-nothing systems**: independent machines with no shared memory or
+shared disk, communicating solely by sending messages over a network they
+don't fully control. That network sits directly on the path of every
+single interaction between nodes, and it can fail in far more ways than a
+local function call ever could.
+
+**Network faults in practice.** A message sent from one node to another
+can be dropped outright, delayed by an unpredictable and sometimes large
+amount, delivered out of order relative to other messages, or — less
+obviously — duplicated, arriving twice because a retry crossed paths with
+the original delivery. A connection that was working can also simply be
+severed mid-exchange, and a request can fail after the remote node has
+already fully processed it but before its response made it back, which
+looks from the sender's side exactly like a request that never arrived at
+all. The physical causes are mundane and constant: damaged cables,
+misconfigured firewalls and routing rules, overloaded switches dropping
+packets under congestion, faulty network interface cards, and ordinary
+software bugs in the networking stack itself. None of this is exotic —
+some baseline rate of packet loss, latency spikes, and occasional
+partitions between subsets of machines is the normal texture of running
+anything at scale, not a once-a-decade anomaly.
+
+**Detecting faults.** Every so often the network gives you a clean signal:
+a switch might actively refuse a connection with a TCP reset because
+nothing is listening on the target port, a router might return an
+explicit "host unreachable" message, or a load balancer running active
+health checks might notice a backend failing to respond and pull it out
+of rotation. These fast, unambiguous signals are useful whenever they're
+available, but they only cover a narrow slice of the ways a request can go
+unanswered. Far more often, nothing tells you anything at all — a process
+wedged in an infinite loop, a deadlocked application, or a request
+genuinely still queued somewhere in flight all produce exactly the same
+observable symptom from the caller's side: no response yet. Absent a
+positive signal, the only tool left is to wait and eventually give up —
+which is where timeouts come in.
+
+**Timeouts and unbounded delays.** A timeout is a guess dressed up as a
+decision. Choose it too short, and a node that's simply slow — a garbage
+collection pause, a burst of load, a temporarily congested link — gets
+misclassified as dead, which is worse than it sounds: whatever the caller
+does next (retrying, failing over to a backup, electing a new leader) now
+has to be undone once the "dead" node turns out to be alive and still
+working, often adding more load onto a system that was already
+struggling. Choose it too long, and a real failure takes correspondingly
+longer to notice, leaving users stuck waiting. There's no universally
+correct value, because the network itself provides no guaranteed upper
+bound on delivery time. Queueing can happen at almost every layer along
+the path: a switch buffering packets during congestion, the receiving
+machine's OS kernel holding a packet before the application thread that
+will read it gets scheduled, or — on shared cloud infrastructure — a
+hypervisor briefly pausing an entire virtual machine so a different
+tenant's workload can run on the same physical core. Any one of these can
+turn a request that normally completes in milliseconds into one that
+takes several seconds, with no way for the sender to distinguish "still
+coming, just slow" from "never coming." The playground below lets you
+feel this tradeoff directly: turn the timeout down and otherwise-healthy,
+merely slow responses start getting flagged as false suspicions of
+failure; turn it up and real drops take longer to notice.
+
+<NetworkFaultInjector />
+
+**Synchronous versus asynchronous networks.** It's worth contrasting this
+with a network model that does behave predictably: the traditional
+circuit-switched telephone network reserves a fixed slice of bandwidth for
+the entire duration of a call before the call begins, so once a connection
+is established its latency is bounded and consistent — essentially a
+synchronous network. The tradeoff is that a reserved circuit is wasted
+whenever nobody's actually talking, and no capacity exists for a call that
+would exceed however many circuits the system has available. Packet-switched
+IP networks, the ones essentially every distributed system runs on, made
+the opposite tradeoff: packets from any number of independent flows share
+the same physical links, queueing opportunistically rather than reserving
+anything in advance, which uses the hardware far more efficiently but
+gives up any bound on delay. Distributed algorithms that assume a
+synchronous network with guaranteed bounded latency will misbehave the
+moment they're deployed on the asynchronous, best-effort networks that
+actually exist in practice, which is why the rest of this book treats
+unbounded network delay as a baseline fact to design around.
+
+## Unreliable Clocks
+
+Nodes in a distributed system don't just need to exchange messages
+reliably — algorithms often also want to know *when* something happened,
+or *how long* something took, or *which of two events happened first*
+across different machines. Clocks turn out to be far less trustworthy for
+this than intuition suggests.
+
+**Monotonic versus time-of-day clocks.** Most computers actually expose
+two distinct kinds of clock. A time-of-day clock reports the current wall-clock
+date and time, synchronized against external time servers, and can jump
+both forward and backward whenever that synchronization corrects
+accumulated drift — which makes it a poor choice for measuring how long an
+operation took, since a large backward jump could make an operation
+appear to have taken negative time. A monotonic clock, by contrast, is
+guaranteed only to always move forward, tracking elapsed time since some
+arbitrary and machine-specific reference point (often the moment the
+machine booted) rather than any calendar date; it's the right tool for
+measuring durations and timeouts, but two different machines' monotonic
+clocks share no common reference point, so a monotonic reading from one
+node is meaningless when compared against a monotonic reading from
+another.
+
+**Clock synchronization and accuracy.** Time-of-day clocks are typically
+kept roughly in sync with real time using protocols like NTP, which
+periodically corrects for the fact that ordinary quartz oscillators drift
+at rates that vary by device, temperature, and age — a machine left
+uncorrected can gain or lose tens of seconds over a day. But
+synchronization itself is only ever approximate: an NTP exchange has to
+travel over the same unreliable, variable-latency network described above,
+so the correction it applies inherits some of that network's uncertainty.
+Under good conditions, synchronized clocks across a datacenter might agree
+to within a few milliseconds; under a congested network, a misconfigured
+NTP client, or a firewall silently blocking synchronization traffic
+altogether, that gap can grow to seconds without any obvious warning sign,
+because a clock that's simply wrong doesn't announce itself the way a
+crashed process does.
+
+**Relying on synchronized clocks.** This makes clock timestamps a
+dangerous basis for anything that depends on getting the order of events
+across nodes correct. Consider a system using **last-write-wins (LWW)**
+conflict resolution, comparing the timestamp each node locally attached to
+its write and keeping only the higher one: if two nodes' clocks disagree
+by even a couple of seconds, a write that actually happened chronologically
+later, on the node with the slightly slower clock, can be assigned an
+earlier timestamp than a write that happened before it on the node with
+the faster clock — and LWW will then silently discard the genuinely more
+recent write in favor of the genuinely older one, with no warning to
+anyone. Some systems address this by treating a clock reading as an
+interval with an explicit confidence bound rather than a single precise
+instant, only drawing conclusions when two intervals don't overlap at all.
+But few systems go that far, and most that use timestamps for ordering are
+quietly relying on a synchronization accuracy they haven't verified.
+
+**Process pauses.** A related and easy-to-overlook danger is that a
+process can simply stop running for a stretch of time it never notices —
+not just because of garbage collection, though a stop-the-world GC pause
+is one common cause, but also because the OS swaps a process's memory out
+under pressure, a synchronous disk write blocks far longer than expected,
+a CPU-oversubscribed host doesn't schedule the process's thread for a
+while, or the underlying virtual machine itself gets frozen for a stretch
+by its hypervisor — live migration between physical hosts, for instance,
+is a known cause of multi-second guest freezes while memory state gets
+copied across. Whatever the trigger, the defining trait is the same: from
+inside the paused process, there is no way to notice the pause happening,
+because noticing would itself require the process to be running.
+
+To see why this matters, consider a job-processing platform where workers
+pull tasks off a shared queue. To keep two workers from duplicating the
+same task, each claim comes with a time-limited lease: a worker that grabs
+task #482 — re-encoding an uploaded video into a lower-resolution format —
+has to renew that lease every few seconds by pinging the queue service; if
+a renewal is missed for long enough, the queue service assumes the worker
+died and hands the task to someone else. Worker A claims the task and
+starts encoding. Partway through, the host it's running on is
+live-migrated to a different physical machine by the cloud provider, and
+Worker A's process simply isn't scheduled for several seconds while that
+migration completes. From Worker A's point of view, no time has passed at
+all — the next line of code just runs, as always. But several
+lease-renewal windows have quietly elapsed, so the queue service has
+already reassigned task #482 to Worker B, which starts encoding the same
+source file from scratch. When Worker A finally resumes, it has no idea
+any of this happened: it finishes its own encode and reports task #482
+complete, exactly as it would if nothing had gone wrong — and now anything
+watching for completion events sees the task finish twice, once from a
+worker that no longer holds a valid claim to it at all. The fix isn't to
+make pauses impossible, which can't be done, but to make the resource
+itself refuse stale claims: attach a **fencing token** — a number that
+increases every time the queue service grants a fresh lease — to every
+lease, and have the step that records a task as complete check that the
+token presented is still the current one before accepting the write.
+Worker A's request would then carry the token from its now-superseded
+lease, get compared against Worker B's newer one, and be rejected — the
+pause is allowed to happen, but it can no longer make the queue service
+accept work from a claim that's already been taken away.
+
+## Knowledge, Truth and Lies
+
+Put together, unreliable networks and unreliable clocks mean that no
+single node in a distributed system can fully trust its own view of what's
+happening, or even of its own state.
+
+**The truth is defined by the majority.** A node's own self-assessment —
+"I'm fine, I'm still processing normally" — isn't reliable evidence about
+whether it's still considered part of the system. A node stuck behind a
+long pause might resume believing nothing unusual happened, while the
+rest of the cluster, having stopped hearing from it after a timeout, has
+already voted it out and elected a replacement. Neither side is lying,
+exactly; both are reporting what's locally true from where they sit, and
+those two locally-true views directly contradict each other. Distributed
+systems resolve this not by trusting any single node's opinion of itself,
+but by requiring agreement from a **quorum** — a majority of nodes —
+before treating anything as settled: who the current leader is, whether a
+lock is held, whether a write has actually committed. Because a majority
+of a fixed-size group can't split into two disjoint majorities at once,
+decisions made this way stay consistent even when some individual node's
+private belief about the world is stale or wrong.
+
+**Byzantine faults.** Everything discussed so far assumes a *crash fault*
+model: a node either works correctly or stops entirely, but doesn't
+actively send incorrect information while continuing to participate. A
+harder category, named after the Byzantine Generals thought experiment
+used to formalize it, allows for nodes that keep talking but say things
+that are wrong, inconsistent between recipients, or actively contradictory
+— caused by a corrupted disk sector, a bit flipped by cosmic radiation, a
+serious software bug, or a genuinely compromised or malicious participant.
+Protocols that tolerate this — Byzantine fault-tolerant (BFT) consensus —
+exist, but they're substantially more expensive: guarding against *f*
+arbitrarily lying nodes generally requires more than three times as many
+replicas as tolerating *f* nodes that merely crash, plus extra rounds of
+cross-checking messages. Most conventional datacenter software skips BFT
+entirely, because every node in the cluster is typically owned and
+operated by the same organization inside a comparatively trusted boundary,
+and cheaper defenses — checksums on stored and transmitted data, mutual
+authentication between services, validating anything a client submits —
+already catch the most common real-world causes of bad data. BFT earns its
+cost in a narrower set of situations: systems where a single corrupted bit
+could be catastrophic, like aerospace control software, and systems that
+coordinate across organizations with no inherent reason to trust one
+another, which is the exact problem blockchain protocols were designed to
+solve.
+
+**System model and reality.** All of this eventually gets formalized as an
+explicit **system model** — the stated assumptions a distributed
+algorithm's correctness proof is allowed to rely on. Timing assumptions
+range from *synchronous* (bounded, known limits on message delay and
+processing time) through *partially synchronous* (usually bounded, but
+occasionally violated for unpredictable stretches) to fully *asynchronous*
+(no timing guarantee at all). Fault assumptions similarly range from
+*crash-stop* (a failed node is gone permanently) through *crash-recovery*
+(a failed node may come back, disk intact but memory wiped) to
+*Byzantine* (arbitrary behavior). An algorithm proven correct under one
+combination of assumptions can fail outright once deployed onto
+infrastructure that doesn't actually satisfy them — precisely why this
+chapter spent so much time on how badly real networks, clocks, and
+processes diverge from the clean assumptions it would be convenient to
+make. The properties an algorithm promises are usually split into two
+kinds for this reason: a **safety** property (something bad never happens)
+must hold at every point in time, including during a fault, while a
+**liveness** property (something good eventually happens) is allowed to
+be temporarily violated as long as the system recovers once conditions
+improve. Well-designed distributed algorithms aim to guarantee safety
+unconditionally, so the worst an unreliable network, a skewed clock, or a
+long process pause can do is stall progress — not silently produce a
+wrong answer.
+
+## Check Your Understanding
+
+<Quiz chapterSlug="trouble-with-distributed-systems" questions={troubleWithDistributedSystemsQuizQuestions} />
+
+## Key Terms
+
+<FlashcardDeck chapterSlug="trouble-with-distributed-systems" cards={troubleWithDistributedSystemsFlashcards} reviews={[]} />
