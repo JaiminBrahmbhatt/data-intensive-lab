@@ -160,7 +160,7 @@ export function UnbundlingDiagram() {
                     setSelected(isSelected ? null : v.id);
                   }
                 }}
-                className="cursor-pointer focus:outline-none"
+                className="cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 dark:focus-visible:outline-orange-400"
               >
                 <rect
                   x={v.x}
