@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useState } from "react";
+import { RadioList, RadioListItem, Button } from "@astryxdesign/core";
 import { QuizQuestion, QuizAnswer, scoreQuiz } from "./quiz-logic";
 import { shuffleQuestionChoices } from "./quiz-shuffle";
 
@@ -67,42 +68,27 @@ export function Quiz({
         return (
           <div key={q.id} className="space-y-2">
             <p className="font-medium">{q.prompt}</p>
-            <div className="space-y-1">
+            <RadioList
+              label={q.prompt}
+              isLabelHidden
+              htmlName={q.id}
+              value={answer !== undefined ? String(answer.selectedIndex) : ""}
+              onChange={(value) => select(q.id, Number(value))}
+              isDisabled={submitted}
+            >
               {q.choices.map((choice, i) => (
-                <label key={i} className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name={q.id}
-                    checked={answer?.selectedIndex === i}
-                    disabled={submitted}
-                    onChange={() => select(q.id, i)}
-                  />
-                  {choice}
-                </label>
+                <RadioListItem key={i} label={choice} value={String(i)} />
               ))}
-            </div>
+            </RadioList>
             {submitted && (
-              <p
-                className={
-                  isCorrect
-                    ? "text-green-700 dark:text-green-400"
-                    : "text-red-700 dark:text-red-400"
-                }
-              >
+              <p className={isCorrect ? "text-success" : "text-error"}>
                 {isCorrect ? "Correct." : "Incorrect."} {q.explanation}
               </p>
             )}
           </div>
         );
       })}
-      {!submitted && (
-        <button
-          onClick={submit}
-          className="px-4 py-2 bg-orange-600 rounded text-white hover:bg-orange-700"
-        >
-          Submit
-        </button>
-      )}
+      {!submitted && <Button label="Submit" variant="primary" onClick={submit} />}
       {result && (
         <p className="font-semibold">
           Score: {result.correctCount} / {result.total}
