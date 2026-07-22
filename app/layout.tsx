@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { AppTheme } from "@/components/layout/AppTheme";
 import { Nav } from "@/components/layout/Nav";
 import { Footer } from "@/components/layout/Footer";
 import { AuthProvider } from "@/components/auth/AuthProvider";
@@ -29,13 +30,26 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
+      <head>
+        <script>
+          {`(function () {
+            try {
+              var isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+              document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+            } catch (e) {}
+          })();`}
+        </script>
+      </head>
       <body className="min-h-full flex flex-col">
-        <AuthProvider>
-          <Nav />
-          {children}
-          <Footer />
-        </AuthProvider>
+        <AppTheme>
+          <AuthProvider>
+            <Nav />
+            {children}
+            <Footer />
+          </AuthProvider>
+        </AppTheme>
       </body>
     </html>
   );
