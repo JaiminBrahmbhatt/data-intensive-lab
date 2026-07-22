@@ -7,6 +7,7 @@ export default function Home() {
 
   return (
     <main className="max-w-3xl mx-auto px-4 py-12 space-y-10">
+      {/* padding is Astryx's native spacing step (8 = 32px), not Tailwind's p-8 */}
       <Card padding={8} className="space-y-4">
         <h1 className="text-3xl font-bold text-primary">
           Designing Data-Intensive Applications, interactively
@@ -17,7 +18,7 @@ export default function Home() {
           Google to sync your progress across devices — or just start
           reading below.
         </p>
-        <Button label="Browse chapters" variant="primary" as="a" href="#chapters" />
+        <Button label="Browse chapters" variant="primary" href="#chapters" />
       </Card>
 
       <div id="chapters" className="space-y-10">
