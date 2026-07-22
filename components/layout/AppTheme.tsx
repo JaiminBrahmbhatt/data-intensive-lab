@@ -28,24 +28,26 @@ import { ddiaTheme } from "@/themes/ddia.theme";
 // does (child effects run before parent effects on mount). By the time this
 // runs, the attribute is already gone. Recomputing from matchMedia directly
 // — the same check the inline script uses — sidesteps that race.
-function resolveMode(): ThemeMode {
-  if (typeof window === "undefined") {
-    return "system";
-  }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+function resolveMode(query: MediaQueryList | MediaQueryListEvent): ThemeMode {
+  return query.matches ? "dark" : "light";
 }
 
 export function AppTheme({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<ThemeMode>("system");
 
   useLayoutEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
     // Must run synchronously before paint, in the same commit as <Theme>'s
     // own layout effect, to avoid a dark/light flash on mount (see comment
     // above).
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMode(resolveMode());
+    setMode(resolveMode(query));
+
+    // Keep following the OS preference live, matching the previous
+    // CSS `@media (prefers-color-scheme: dark)` behavior this replaced.
+    const handleChange = (event: MediaQueryListEvent) => setMode(resolveMode(event));
+    query.addEventListener("change", handleChange);
+    return () => query.removeEventListener("change", handleChange);
   }, []);
 
   return (
