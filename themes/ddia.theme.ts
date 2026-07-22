@@ -65,15 +65,36 @@ export const ddiaTheme = defineTheme({
  * `defineTheme`'s `tokens` input is typed as `Partial<Record<TokenName,
  * TokenValue>>` — a closed union of the token names Astryx ships (verified
  * against node_modules/@astryxdesign/core/dist/theme/tokens.stylex.d.ts and
- * domainTokens/*.d.ts). `--color-tertiary`, `--color-border-default`, and
- * `--color-border-strong` aren't among them, and that input has no "custom
- * token" extension point. The *output* `DefinedTheme.tokens`, however, is an
- * open `Record<string, string>`, and defineTheme's runtime doesn't validate
- * keys — it just spreads whatever is passed into the CSS custom-property
- * map (see defineTheme.js, "Apply explicit token overrides"). Setting these
- * post-construction produces the exact same result the design spec calls
- * for without forcing an invalid shape through the typed input.
+ * domainTokens/*.d.ts). `--color-accent-secondary`, `--color-border-default`,
+ * and `--color-border-strong` aren't among them, and that input has no
+ * "custom token" extension point. The *output* `DefinedTheme.tokens`,
+ * however, is an open `Record<string, string>`, and defineTheme's runtime
+ * doesn't validate keys — it just spreads whatever is passed into the CSS
+ * custom-property map (see defineTheme.js, "Apply explicit token
+ * overrides"). Setting these post-construction produces the exact same
+ * result the design spec calls for without forcing an invalid shape
+ * through the typed input.
+ *
+ * `setCustomToken` constrains the name to `CustomTokenName` so a typo
+ * (e.g. `--color-border-defaut`) is a compile error instead of silently
+ * creating a dead, never-referenced CSS custom property. Later tasks
+ * adding their own custom tokens should extend `CustomTokenName` and call
+ * `setCustomToken` rather than assigning to `ddiaTheme.tokens[...]`
+ * directly.
  */
-ddiaTheme.tokens["--color-tertiary"] = "light-dark(#E45405, #D1BCFF)";
-ddiaTheme.tokens["--color-border-default"] = "light-dark(#E2E8F0, #424655)";
-ddiaTheme.tokens["--color-border-strong"] = "light-dark(#76777D, #8C90A1)";
+type CustomTokenName =
+  | "--color-accent-secondary"
+  | "--color-border-default"
+  | "--color-border-strong";
+
+function setCustomToken(
+  theme: typeof ddiaTheme,
+  name: CustomTokenName,
+  value: string,
+): void {
+  theme.tokens[name] = value;
+}
+
+setCustomToken(ddiaTheme, "--color-accent-secondary", "light-dark(#E45405, #D1BCFF)");
+setCustomToken(ddiaTheme, "--color-border-default", "light-dark(#E2E8F0, #424655)");
+setCustomToken(ddiaTheme, "--color-border-strong", "light-dark(#76777D, #8C90A1)");
