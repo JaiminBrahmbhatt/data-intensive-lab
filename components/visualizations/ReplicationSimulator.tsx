@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Button, SegmentedControl, SegmentedControlItem, Slider } from "@astryxdesign/core";
 import {
   ReplicationEvent,
   FollowerConfig,
@@ -45,29 +46,20 @@ export function ReplicationSimulator() {
   return (
     <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
       <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            checked={mode === "async"}
-            onChange={() => setMode("async")}
-          />
-          Async
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            checked={mode === "sync"}
-            onChange={() => setMode("sync")}
-          />
-          Sync
-        </label>
-        <button
-          onClick={write}
-          disabled={mode === "sync" && !allCaughtUp}
-          className="px-3 py-1 bg-orange-600 rounded text-white hover:bg-orange-700 disabled:opacity-40"
+        <SegmentedControl
+          label="Replication mode"
+          value={mode}
+          onChange={(value) => setMode(value === "sync" ? "sync" : "async")}
         >
-          {mode === "sync" && !allCaughtUp ? "Waiting..." : "Write"}
-        </button>
+          <SegmentedControlItem value="async" label="Async" />
+          <SegmentedControlItem value="sync" label="Sync" />
+        </SegmentedControl>
+        <Button
+          label={mode === "sync" && !allCaughtUp ? "Waiting..." : "Write"}
+          variant="primary"
+          isDisabled={mode === "sync" && !allCaughtUp}
+          onClick={write}
+        />
         <span className="text-sm text-neutral-600 dark:text-neutral-400">
           Leader log: {events.length} events
         </span>
@@ -86,24 +78,22 @@ export function ReplicationSimulator() {
                   ? `${visible.length} / ${events.length} events visible`
                   : "down"}
               </p>
-              <label className="block text-xs text-neutral-600 dark:text-neutral-400">
-                Lag: {f.lagMs}ms
-                <input
-                  type="range"
-                  min={0}
-                  max={3000}
-                  step={100}
-                  value={f.lagMs}
-                  onChange={(e) => setLag(f.id, Number(e.target.value))}
-                  className="w-full"
-                />
-              </label>
-              <button
+              <Slider
+                label={`${f.id} lag`}
+                value={f.lagMs}
+                onChange={(value: number) => setLag(f.id, value)}
+                min={0}
+                max={3000}
+                step={100}
+                valueDisplay="text"
+                formatValue={(value: number) => `${value}ms`}
+              />
+              <Button
+                label={f.alive ? "Kill node" : "Revive node"}
+                variant="ghost"
+                size="sm"
                 onClick={() => toggleAlive(f.id)}
-                className="text-xs underline text-neutral-700 dark:text-neutral-300"
-              >
-                {f.alive ? "Kill node" : "Revive node"}
-              </button>
+              />
             </div>
           );
         })}
