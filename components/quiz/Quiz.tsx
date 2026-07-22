@@ -71,6 +71,8 @@ export function Quiz({
             <RadioList
               label={q.prompt}
               isLabelHidden
+              // stable group name; without it Astryx auto-generates one via
+              // useId that isn't tied to the question and can shift on rerender
               htmlName={q.id}
               value={answer !== undefined ? String(answer.selectedIndex) : ""}
               onChange={(value) => select(q.id, Number(value))}
