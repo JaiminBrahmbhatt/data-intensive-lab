@@ -44,7 +44,7 @@ export function ReplicationSimulator() {
     );
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="flex flex-wrap items-center gap-4">
         <SegmentedControl
           label="Replication mode"
@@ -60,7 +60,7 @@ export function ReplicationSimulator() {
           isDisabled={mode === "sync" && !allCaughtUp}
           onClick={write}
         />
-        <span className="text-sm text-neutral-600 dark:text-neutral-400">
+        <span className="text-sm text-secondary">
           Leader log: {events.length} events
         </span>
       </div>
@@ -70,14 +70,16 @@ export function ReplicationSimulator() {
           return (
             <div
               key={f.id}
-              className="border border-neutral-300 dark:border-neutral-700 rounded p-3 space-y-2"
+              className="border border-[color:var(--color-border-default)] rounded p-3 space-y-2"
             >
               <p className="font-medium">{f.id}</p>
-              <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              <p className="text-sm text-secondary">
                 {f.alive
                   ? `${visible.length} / ${events.length} events visible`
                   : "down"}
               </p>
+              {/* Slider props are a discriminated union (single vs. range), so
+                  TS can't infer inline callback param types — annotate explicitly. */}
               <Slider
                 label={`${f.id} lag`}
                 value={f.lagMs}
