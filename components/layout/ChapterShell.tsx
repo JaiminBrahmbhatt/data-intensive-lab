@@ -19,10 +19,8 @@ export function ChapterShell({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
-    // Reading the rendered headings and the initial scroll position is the
-    // whole point of this effect — both only exist client-side after mount,
-    // so the synchronous setState here can't be expressed as a subscription.
-    // Same unavoidable pattern as AppTheme.tsx's mode resolution.
+    // Headings only exist client-side after mount; see AppTheme.tsx for the
+    // same unavoidable synchronous-setState-in-effect pattern.
     const elements = Array.from(document.querySelectorAll("article h2"));
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHeadings(
@@ -30,19 +28,27 @@ export function ChapterShell({ children }: { children: ReactNode }) {
         .filter((el): el is HTMLElement => el.id.length > 0)
         .map((el) => ({ id: el.id, text: el.textContent ?? "" }))
     );
+  }, []);
 
+  useEffect(() => {
+    let frame: number | null = null;
     const updateProgress = () => {
+      frame = null;
       const scrollable = document.documentElement.scrollHeight - window.innerHeight;
       const pct = scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0;
       setProgress(Math.min(100, Math.max(0, pct)));
     };
+    const onScrollOrResize = () => {
+      if (frame === null) frame = requestAnimationFrame(updateProgress);
+    };
 
     updateProgress();
-    window.addEventListener("scroll", updateProgress, { passive: true });
-    window.addEventListener("resize", updateProgress);
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize);
     return () => {
-      window.removeEventListener("scroll", updateProgress);
-      window.removeEventListener("resize", updateProgress);
+      if (frame !== null) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
     };
   }, []);
 
