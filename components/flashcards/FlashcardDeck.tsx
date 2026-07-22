@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ClickableCard, Button } from "@astryxdesign/core";
 import { Flashcard, ReviewState, orderBySpacedReview } from "./flashcard-logic";
 
 export function FlashcardDeck({
@@ -29,19 +30,25 @@ export function FlashcardDeck({
 
   return (
     <div data-testid={`flashcards-${chapterSlug}`} className="space-y-4">
-      <button
+      <ClickableCard
+        label={
+          flipped
+            ? `${current.definition} — click to show term`
+            : `${current.term} — click to show definition`
+        }
         onClick={() => setFlipped((f) => !f)}
-        className="w-full h-40 border border-neutral-300 dark:border-neutral-700 rounded flex items-center justify-center text-center p-4"
+        width="100%"
+        height={160}
+        padding={4}
+        className="flex items-center justify-center text-center"
       >
         {flipped ? current.definition : current.term}
-      </button>
-      <div className="flex justify-between text-sm text-neutral-600 dark:text-neutral-400">
+      </ClickableCard>
+      <div className="flex justify-between text-sm text-secondary">
         <span>
           {index + 1} / {ordered.length}
         </span>
-        <button onClick={next} className="underline">
-          Next
-        </button>
+        <Button label="Next" variant="ghost" onClick={next} />
       </div>
     </div>
   );
