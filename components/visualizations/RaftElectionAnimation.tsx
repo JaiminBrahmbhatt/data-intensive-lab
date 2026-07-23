@@ -192,7 +192,7 @@ export function RaftElectionAnimation() {
   }, [phase]);
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="flex justify-center">
         <svg viewBox="0 0 320 320" className="w-full max-w-[320px]">
           <circle
@@ -200,7 +200,7 @@ export function RaftElectionAnimation() {
             cy={CENTER}
             r={RADIUS}
             fill="none"
-            className="stroke-neutral-300 dark:stroke-neutral-700"
+            className="stroke-[color:var(--color-border-default)]"
             strokeWidth={1.5}
           />
           {phase === "requesting-votes" &&
@@ -250,7 +250,7 @@ export function RaftElectionAnimation() {
                       ? "fill-amber-400 dark:fill-amber-500 stroke-amber-600 dark:stroke-amber-300"
                       : node.role === "candidate"
                         ? "fill-orange-200 dark:fill-orange-900 stroke-orange-600 dark:stroke-orange-400"
-                        : "fill-neutral-100 dark:fill-neutral-800 stroke-neutral-400 dark:stroke-neutral-600"
+                        : "fill-[color:var(--color-background-muted)] stroke-[color:var(--color-border-default)]"
                   }
                 />
                 <text
@@ -258,7 +258,7 @@ export function RaftElectionAnimation() {
                   y={y + 4}
                   textAnchor="middle"
                   fontSize={11}
-                  className="fill-neutral-800 dark:fill-neutral-200 font-medium"
+                  className="fill-[var(--color-text-primary)] font-medium"
                 >
                   {node.role === "leader" ? "★" : `N${node.id + 1}`}
                 </text>
@@ -267,7 +267,7 @@ export function RaftElectionAnimation() {
                   y={y + (y > CENTER ? 34 : -26)}
                   textAnchor="middle"
                   fontSize={9}
-                  className="fill-neutral-500 dark:fill-neutral-400"
+                  className="fill-[var(--color-text-secondary)]"
                 >
                   {node.role === "leader"
                     ? "leader"
@@ -281,7 +281,7 @@ export function RaftElectionAnimation() {
         </svg>
       </div>
 
-      <p className="text-xs text-neutral-600 dark:text-neutral-400 text-center">
+      <p className="text-xs text-secondary text-center">
         {phase === "requesting-votes" && candidateId !== null
           ? `Votes for Node ${candidateId + 1}: ${votesGranted} of ${TOTAL_NODES} (majority is ${MAJORITY_THRESHOLD})`
           : phase === "leader-hold" && candidateId !== null
