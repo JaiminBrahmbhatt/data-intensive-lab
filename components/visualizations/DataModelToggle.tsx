@@ -7,7 +7,7 @@ import { Tab, TabList } from "@astryxdesign/core";
 // ingredients — rendered three ways. All data below is static and
 // illustrative; there is no general-purpose conversion logic here.
 
-type Tab = "relational" | "document" | "graph";
+type DataModel = "relational" | "document" | "graph";
 
 const authors = [{ id: "a1", name: "Priya Nair" }];
 
@@ -99,7 +99,7 @@ const nodeColor: Record<GraphNode["type"], string> = {
   ingredient: "fill-neutral-200 dark:fill-neutral-800 stroke-neutral-500",
 };
 
-const tabs: { id: Tab; label: string }[] = [
+const tabs: { id: DataModel; label: string }[] = [
   { id: "relational", label: "Relational" },
   { id: "document", label: "Document" },
   { id: "graph", label: "Graph" },
@@ -153,11 +153,11 @@ function TableCard({
 }
 
 export function DataModelToggle() {
-  const [tab, setTab] = useState<Tab>("relational");
+  const [tab, setTab] = useState<DataModel>("relational");
 
   return (
     <div className="space-y-4 border border-[color:var(--color-border-default)] rounded p-6">
-      <TabList value={tab} onChange={(value) => setTab(value as Tab)}>
+      <TabList value={tab} onChange={(value) => setTab(value as DataModel)}>
         {tabs.map((t) => (
           <Tab key={t.id} value={t.id} label={t.label} />
         ))}
@@ -284,7 +284,7 @@ export function DataModelToggle() {
                     y1={from.y}
                     x2={to.x}
                     y2={to.y}
-                    className="stroke-neutral-400 dark:stroke-neutral-600"
+                    className="stroke-[color:var(--color-border-strong)]"
                     strokeWidth={1}
                   >
                     <title>{`${from.label} -[${e.label}]-> ${to.label}`}</title>
@@ -308,7 +308,7 @@ export function DataModelToggle() {
                     y={n.y}
                     textAnchor="middle"
                     dominantBaseline="middle"
-                    className="fill-neutral-900 dark:fill-neutral-100"
+                    className="fill-[var(--color-text-primary)]"
                     fontSize={10}
                   >
                     {n.label}
