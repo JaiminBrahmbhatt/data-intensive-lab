@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useState } from "react";
+import { Badge, Button, Slider, Switch } from "@astryxdesign/core";
 import { classifyPing, PingOutcome } from "./network-logic";
 
 type PingRecord = {
@@ -65,13 +66,10 @@ const OUTCOME_LABEL: Record<PingOutcome, string> = {
   dropped: "Dropped",
 };
 
-const OUTCOME_CLASSES: Record<PingOutcome, string> = {
-  "delivered-in-time":
-    "bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-400 border-green-300 dark:border-green-800",
-  "delivered-late":
-    "bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-400 border-amber-300 dark:border-amber-800",
-  dropped:
-    "bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-400 border-red-300 dark:border-red-800",
+const OUTCOME_VARIANT: Record<PingOutcome, "success" | "warning" | "error"> = {
+  "delivered-in-time": "success",
+  "delivered-late": "warning",
+  dropped: "error",
 };
 
 export function NetworkFaultInjector() {
@@ -113,113 +111,91 @@ export function NetworkFaultInjector() {
   const latest = state.log[0];
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-6 flex-1">
           <div className="flex flex-col items-center gap-1">
             <div className="w-16 h-16 rounded-full border-2 border-orange-600 dark:border-orange-500 flex items-center justify-center text-sm font-medium">
               Node A
             </div>
-            <span className="text-xs text-neutral-600 dark:text-neutral-400">
-              sends pings
-            </span>
+            <span className="text-xs text-secondary">sends pings</span>
           </div>
-          <div className="flex-1 h-px bg-neutral-300 dark:bg-neutral-700 relative">
+          <div className="flex-1 h-px bg-[color:var(--color-border-default)] relative">
             {latest && (
-              <span
-                className={`absolute -top-3 left-1/2 -translate-x-1/2 text-xs px-2 py-0.5 rounded border whitespace-nowrap ${OUTCOME_CLASSES[latest.outcome]}`}
-              >
-                {OUTCOME_LABEL[latest.outcome]}
+              <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap">
+                <Badge
+                  variant={OUTCOME_VARIANT[latest.outcome]}
+                  label={OUTCOME_LABEL[latest.outcome]}
+                />
               </span>
             )}
           </div>
           <div className="flex flex-col items-center gap-1">
-            <div className="w-16 h-16 rounded-full border-2 border-neutral-500 dark:border-neutral-400 flex items-center justify-center text-sm font-medium">
+            <div className="w-16 h-16 rounded-full border-2 border-[color:var(--color-border-default)] flex items-center justify-center text-sm font-medium">
               Node B
             </div>
-            <span className="text-xs text-neutral-600 dark:text-neutral-400">
-              always alive
-            </span>
+            <span className="text-xs text-secondary">always alive</span>
           </div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Drop rate: {dropRatePct}%
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={dropRatePct}
-            onChange={(e) => setDropRatePct(Number(e.target.value))}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Timeout threshold: {timeoutMs}ms
-          <input
-            type="range"
-            min={50}
-            max={2000}
-            step={10}
-            value={timeoutMs}
-            onChange={(e) => setTimeoutMs(Number(e.target.value))}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Minimum delay: {minDelayMs}ms
-          <input
-            type="range"
-            min={0}
-            max={2000}
-            step={10}
-            value={minDelayMs}
-            onChange={(e) =>
-              setMinDelayMs(Math.min(Number(e.target.value), maxDelayMs))
-            }
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Maximum delay: {maxDelayMs}ms
-          <input
-            type="range"
-            min={0}
-            max={2000}
-            step={10}
-            value={maxDelayMs}
-            onChange={(e) =>
-              setMaxDelayMs(Math.max(Number(e.target.value), minDelayMs))
-            }
-            className="w-full"
-          />
-        </label>
+        {/* Slider props are a discriminated union (single vs. range), so
+            TS can't infer inline callback param types — annotate explicitly. */}
+        <Slider
+          label="Drop rate"
+          value={dropRatePct}
+          onChange={(value: number) => setDropRatePct(value)}
+          min={0}
+          max={100}
+          step={1}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}%`}
+        />
+        <Slider
+          label="Timeout threshold"
+          value={timeoutMs}
+          onChange={(value: number) => setTimeoutMs(value)}
+          min={50}
+          max={2000}
+          step={10}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}ms`}
+        />
+        <Slider
+          label="Minimum delay"
+          value={minDelayMs}
+          onChange={(value: number) => setMinDelayMs(Math.min(value, maxDelayMs))}
+          min={0}
+          max={2000}
+          step={10}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}ms`}
+        />
+        <Slider
+          label="Maximum delay"
+          value={maxDelayMs}
+          onChange={(value: number) => setMaxDelayMs(Math.max(value, minDelayMs))}
+          min={0}
+          max={2000}
+          step={10}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}ms`}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          onClick={sendPing}
-          className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm"
-        >
-          Send ping
-        </button>
-        <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
-          <input
-            type="checkbox"
-            checked={autoSend}
-            onChange={(e) => setAutoSend(e.target.checked)}
-          />
-          Auto-send every ~900ms
-        </label>
-        <button
+        <Button label="Send ping" variant="primary" onClick={sendPing} />
+        <Switch
+          label="Auto-send every ~900ms"
+          value={autoSend}
+          onChange={(checked) => setAutoSend(checked)}
+        />
+        <Button
+          label="Reset log"
+          variant="secondary"
           onClick={() => dispatch({ type: "reset" })}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-        >
-          Reset log
-        </button>
+        />
       </div>
 
       <p className="text-sm min-h-[1.5rem]" aria-live="polite" aria-atomic="true">
@@ -233,49 +209,38 @@ export function NetworkFaultInjector() {
       </p>
 
       <div className="grid grid-cols-3 gap-4 text-center">
-        <div className="border border-green-300 dark:border-green-800 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
-            Delivered in time
-          </p>
-          <p className="text-2xl font-semibold text-green-700 dark:text-green-400">
-            {counts["delivered-in-time"]}
-          </p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3 space-y-2">
+          <Badge variant="success" label={OUTCOME_LABEL["delivered-in-time"]} />
+          <p className="text-2xl font-semibold">{counts["delivered-in-time"]}</p>
         </div>
-        <div className="border border-amber-300 dark:border-amber-800 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
-            Delivered late (falsely suspected dead)
-          </p>
-          <p className="text-2xl font-semibold text-amber-700 dark:text-amber-400">
-            {counts["delivered-late"]}
-          </p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3 space-y-2">
+          <Badge variant="warning" label={OUTCOME_LABEL["delivered-late"]} />
+          <p className="text-2xl font-semibold">{counts["delivered-late"]}</p>
+          <p className="text-xs text-secondary">(falsely suspected dead)</p>
         </div>
-        <div className="border border-red-300 dark:border-red-800 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">Dropped</p>
-          <p className="text-2xl font-semibold text-red-700 dark:text-red-400">
-            {counts.dropped}
-          </p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3 space-y-2">
+          <Badge variant="error" label={OUTCOME_LABEL.dropped} />
+          <p className="text-2xl font-semibold">{counts.dropped}</p>
         </div>
       </div>
 
       <div className="space-y-1">
-        <p className="text-xs text-neutral-600 dark:text-neutral-400">
-          Ping log (most recent first)
-        </p>
+        <p className="text-xs text-secondary">Ping log (most recent first)</p>
         <ul
           className="max-h-56 overflow-y-auto text-xs font-mono space-y-1"
           aria-label="Ping outcome log"
         >
           {state.log.length === 0 && (
-            <li className="text-neutral-500 dark:text-neutral-500 font-sans italic">
+            <li className="text-secondary font-sans italic">
               Send a ping to see it logged here.
             </li>
           )}
           {state.log.map((record) => (
             <li
               key={record.id}
-              className={`flex items-center justify-between border rounded px-2 py-1 ${OUTCOME_CLASSES[record.outcome]}`}
+              className="flex items-center justify-between border border-[color:var(--color-border-default)] rounded px-2 py-1"
             >
-              <span>{OUTCOME_LABEL[record.outcome]}</span>
+              <Badge variant={OUTCOME_VARIANT[record.outcome]} label={OUTCOME_LABEL[record.outcome]} />
               <span>
                 {record.outcome === "dropped" ? "n/a" : `${record.delayMs}ms`}
               </span>
