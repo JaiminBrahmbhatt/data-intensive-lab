@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducer, useState } from "react";
+import { Badge, Button, TextInput } from "@astryxdesign/core";
 import { isBackwardCompatible, Encoding, FieldChange } from "./schema-logic";
 
 type DataType = "string" | "number" | "boolean" | "timestamp";
@@ -121,17 +122,7 @@ function reducer(state: SandboxState, action: Action): SandboxState {
 }
 
 function Indicator({ ok }: { ok: boolean }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${
-        ok
-          ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-400"
-          : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-400"
-      }`}
-    >
-      {ok ? "can read" : "breaks"}
-    </span>
-  );
+  return <Badge variant={ok ? "success" : "error"} label={ok ? "can read" : "breaks"} />;
 }
 
 export function SchemaEvolutionSandbox() {
@@ -164,17 +155,17 @@ export function SchemaEvolutionSandbox() {
   }));
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             Original schema (what the old reader was compiled/written against) —
             a sensor telemetry record
           </p>
-          <div className="border border-neutral-300 dark:border-neutral-700 rounded overflow-hidden">
+          <div className="border border-[color:var(--color-border-default)] rounded overflow-hidden">
             <table className="text-xs w-full border-collapse">
               <thead>
-                <tr className="bg-neutral-100 dark:bg-neutral-900">
+                <tr className="bg-muted">
                   <th className="text-left px-2 py-1 font-medium">field</th>
                   <th className="text-left px-2 py-1 font-medium">type</th>
                   <th className="text-left px-2 py-1 font-medium">required</th>
@@ -182,7 +173,7 @@ export function SchemaEvolutionSandbox() {
               </thead>
               <tbody>
                 {INITIAL_FIELDS.map((f) => (
-                  <tr key={f.id} className="border-t border-neutral-200 dark:border-neutral-800">
+                  <tr key={f.id} className="border-t border-[color:var(--color-border-default)]">
                     <td className="px-2 py-1 font-mono">{f.name}</td>
                     <td className="px-2 py-1">{f.dataType}</td>
                     <td className="px-2 py-1">{f.required ? "yes" : "no"}</td>
@@ -194,13 +185,13 @@ export function SchemaEvolutionSandbox() {
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             Current schema (what a new writer produces after your edits)
           </p>
-          <div className="border border-neutral-300 dark:border-neutral-700 rounded overflow-hidden">
+          <div className="border border-[color:var(--color-border-default)] rounded overflow-hidden">
             <table className="text-xs w-full border-collapse">
               <thead>
-                <tr className="bg-neutral-100 dark:bg-neutral-900">
+                <tr className="bg-muted">
                   <th className="text-left px-2 py-1 font-medium">field</th>
                   <th className="text-left px-2 py-1 font-medium">type</th>
                   <th className="text-left px-2 py-1 font-medium">required</th>
@@ -210,15 +201,18 @@ export function SchemaEvolutionSandbox() {
               </thead>
               <tbody>
                 {state.fields.map((f) => (
-                  <tr key={f.id} className="border-t border-neutral-200 dark:border-neutral-800">
-                    <td className="px-2 py-1 font-mono">
+                  <tr key={f.id} className="border-t border-[color:var(--color-border-default)]">
+                    <td className="px-2 py-1 font-mono align-middle">
                       {renamingId === f.id ? (
-                        <input
+                        <TextInput
+                          label={`Rename ${f.name}`}
+                          isLabelHidden
+                          size="sm"
+                          width={112}
                           value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          onKeyDown={(e) => e.key === "Enter" && submitRename()}
-                          className="w-24 border border-neutral-400 dark:border-neutral-600 rounded px-1 bg-transparent"
-                          autoFocus
+                          onChange={(value) => setRenameValue(value)}
+                          onEnter={submitRename}
+                          hasAutoFocus
                         />
                       ) : (
                         f.name
@@ -228,27 +222,25 @@ export function SchemaEvolutionSandbox() {
                     <td className="px-2 py-1">{f.required ? "yes" : "no"}</td>
                     <td className="px-2 py-1">{f.hasDefault ? "yes" : "no"}</td>
                     <td className="px-2 py-1 whitespace-nowrap">
-                      {renamingId === f.id ? (
-                        <button onClick={submitRename} className="text-orange-600 dark:text-orange-400 hover:underline mr-2">
-                          save
-                        </button>
-                      ) : (
-                        <button onClick={() => startRename(f)} className="text-neutral-600 dark:text-neutral-400 hover:underline mr-2">
-                          rename
-                        </button>
-                      )}
-                      <button
-                        onClick={() => dispatch({ type: "remove", id: f.id })}
-                        className="text-red-600 dark:text-red-400 hover:underline"
-                      >
-                        remove
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {renamingId === f.id ? (
+                          <Button label="save" variant="primary" size="sm" onClick={submitRename} />
+                        ) : (
+                          <Button label="rename" variant="ghost" size="sm" onClick={() => startRename(f)} />
+                        )}
+                        <Button
+                          label="remove"
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => dispatch({ type: "remove", id: f.id })}
+                        />
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {state.fields.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-2 py-2 text-neutral-500 dark:text-neutral-500">
+                    <td colSpan={5} className="px-2 py-2 text-secondary">
                       no fields left
                     </td>
                   </tr>
@@ -259,22 +251,21 @@ export function SchemaEvolutionSandbox() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 border-t border-neutral-200 dark:border-neutral-800 pt-4">
+      <div className="flex flex-wrap items-end gap-3 border-t border-[color:var(--color-border-default)] pt-4">
+        <TextInput
+          label="new field name"
+          value={addName}
+          onChange={(value) => setAddName(value)}
+          placeholder="e.g. humidity_pct"
+          size="sm"
+          width={160}
+        />
         <div className="flex flex-col gap-1">
-          <label className="text-xs text-neutral-600 dark:text-neutral-400">new field name</label>
-          <input
-            value={addName}
-            onChange={(e) => setAddName(e.target.value)}
-            placeholder="e.g. humidity_pct"
-            className="border border-neutral-400 dark:border-neutral-600 rounded px-2 py-1 text-sm bg-transparent w-40"
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-xs text-neutral-600 dark:text-neutral-400">type</label>
+          <label className="text-xs text-secondary">type</label>
           <select
             value={addType}
             onChange={(e) => setAddType(e.target.value as DataType)}
-            className="border border-neutral-400 dark:border-neutral-600 rounded px-2 py-1 text-sm bg-transparent"
+            className="border border-[color:var(--color-border-default)] rounded px-2 py-1 text-sm bg-transparent"
           >
             <option value="string">string</option>
             <option value="number">number</option>
@@ -290,34 +281,24 @@ export function SchemaEvolutionSandbox() {
           <input type="checkbox" checked={addHasDefault} onChange={(e) => setAddHasDefault(e.target.checked)} />
           has a default value
         </label>
-        <button
-          onClick={submitAdd}
-          className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm"
-        >
-          add field
-        </button>
-        <button
-          onClick={() => dispatch({ type: "reset" })}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-        >
-          reset
-        </button>
+        <Button label="add field" variant="primary" onClick={submitAdd} />
+        <Button label="reset" variant="secondary" onClick={() => dispatch({ type: "reset" })} />
       </div>
 
       <div className="space-y-2">
-        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+        <p className="text-xs text-secondary">
           Can an old reader — still holding the original schema — read a record written with the current schema?
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {ENCODINGS.map((e) => {
             const result = overallCompat.find((c) => c.id === e.id)!;
             return (
-              <div key={e.id} className="border border-neutral-300 dark:border-neutral-700 rounded p-3 space-y-1">
+              <div key={e.id} className="border border-[color:var(--color-border-default)] rounded p-3 space-y-1">
                 <div className="flex items-center justify-between">
                   <p className="text-sm font-medium">{e.label}</p>
                   <Indicator ok={result.ok} />
                 </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-500">{e.blurb}</p>
+                <p className="text-xs text-secondary">{e.blurb}</p>
               </div>
             );
           })}
@@ -326,11 +307,11 @@ export function SchemaEvolutionSandbox() {
 
       {state.changeLog.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">Change log (each row compatible per encoding)</p>
-          <div className="border border-neutral-300 dark:border-neutral-700 rounded overflow-x-auto">
+          <p className="text-xs text-secondary">Change log (each row compatible per encoding)</p>
+          <div className="border border-[color:var(--color-border-default)] rounded overflow-x-auto">
             <table className="text-xs w-full border-collapse">
               <thead>
-                <tr className="bg-neutral-100 dark:bg-neutral-900">
+                <tr className="bg-muted">
                   <th className="text-left px-2 py-1 font-medium">change</th>
                   {ENCODINGS.map((e) => (
                     <th key={e.id} className="text-left px-2 py-1 font-medium whitespace-nowrap">
@@ -341,7 +322,7 @@ export function SchemaEvolutionSandbox() {
               </thead>
               <tbody>
                 {state.changeLog.map((entry) => (
-                  <tr key={entry.id} className="border-t border-neutral-200 dark:border-neutral-800">
+                  <tr key={entry.id} className="border-t border-[color:var(--color-border-default)]">
                     <td className="px-2 py-1 font-mono">{entry.label}</td>
                     {ENCODINGS.map((e) => (
                       <td key={e.id} className="px-2 py-1">
