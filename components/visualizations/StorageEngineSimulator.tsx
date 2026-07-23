@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useState } from "react";
+import { Button, SegmentedControl, SegmentedControlItem, Switch } from "@astryxdesign/core";
 import { shouldFlush, shouldSplitPage, compactSegments } from "./storage-logic";
 
 const PAGE_CAPACITY = 4;
@@ -176,57 +177,40 @@ export function StorageEngineSimulator() {
   const flashSet = new Set(state.flashIds);
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            checked={state.mode === "lsm"}
-            onChange={() => dispatch({ type: "switchMode", mode: "lsm" })}
-          />
-          LSM-tree
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            checked={state.mode === "btree"}
-            onChange={() => dispatch({ type: "switchMode", mode: "btree" })}
-          />
-          B-tree
-        </label>
-        <button
-          onClick={insertRandomKey}
-          className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600"
+        <SegmentedControl
+          label="Storage engine mode"
+          value={state.mode}
+          onChange={(value) =>
+            dispatch({ type: "switchMode", mode: value === "btree" ? "btree" : "lsm" })
+          }
         >
-          Insert key
-        </button>
-        <button
-          onClick={() => setAutoplay((p) => !p)}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-        >
-          {autoplay ? "Stop auto-insert" : "Auto-insert"}
-        </button>
-        <button
+          <SegmentedControlItem value="lsm" label="LSM-tree" />
+          <SegmentedControlItem value="btree" label="B-tree" />
+        </SegmentedControl>
+        <Button label="Insert key" variant="primary" onClick={insertRandomKey} />
+        <Switch
+          label="Auto-insert"
+          value={autoplay}
+          onChange={(checked) => setAutoplay(checked)}
+        />
+        <Button
+          label="Reset"
+          variant="secondary"
           onClick={() => {
             setAutoplay(false);
             dispatch({ type: "reset" });
           }}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-        >
-          Reset
-        </button>
-        <span className="text-sm text-neutral-600 dark:text-neutral-400">
-          {state.insertCount} inserted
-        </span>
+        />
+        <span className="text-sm text-secondary">{state.insertCount} inserted</span>
       </div>
 
-      <p className="text-sm text-neutral-700 dark:text-neutral-300 min-h-[1.5rem]">
-        {state.lastEvent}
-      </p>
+      <p className="text-sm text-secondary min-h-[1.5rem]">{state.lastEvent}</p>
 
       {state.mode === "btree" ? (
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             Leaf pages (capacity {PAGE_CAPACITY} keys each; a full page splits
             in two on the next insert)
           </p>
@@ -237,16 +221,14 @@ export function StorageEngineSimulator() {
                 className={`min-w-[7rem] border rounded p-3 transition-colors duration-300 ${
                   flashSet.has(page.id)
                     ? "border-orange-500 bg-orange-50 dark:bg-orange-950"
-                    : "border-neutral-300 dark:border-neutral-700"
+                    : "border-[color:var(--color-border-default)]"
                 }`}
               >
-                <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
-                  page {page.id}
-                </p>
+                <p className="text-xs text-secondary mb-1">page {page.id}</p>
                 <p className="font-mono text-sm">
                   {page.keys.length === 0 ? "empty" : page.keys.join(", ")}
                 </p>
-                <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1">
+                <p className="text-xs text-secondary mt-1">
                   {page.keys.length}/{PAGE_CAPACITY}
                 </p>
               </div>
@@ -256,27 +238,25 @@ export function StorageEngineSimulator() {
       ) : (
         <div className="space-y-4">
           <div className="space-y-2">
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs text-secondary">
               Memtable (flushes to disk at {MEMTABLE_THRESHOLD} entries)
             </p>
-            <div className="min-w-[10rem] inline-block border border-neutral-300 dark:border-neutral-700 rounded p-3">
+            <div className="min-w-[10rem] inline-block border border-[color:var(--color-border-default)] rounded p-3">
               <p className="font-mono text-sm">
                 {state.memtable.length === 0 ? "empty" : state.memtable.join(", ")}
               </p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1">
+              <p className="text-xs text-secondary mt-1">
                 {state.memtable.length}/{MEMTABLE_THRESHOLD}
               </p>
             </div>
           </div>
           <div className="space-y-2">
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs text-secondary">
               On-disk segments (compact into one past {MAX_SEGMENTS} segments)
             </p>
             <div className="flex flex-wrap gap-3">
               {state.segments.length === 0 ? (
-                <p className="text-sm text-neutral-500 dark:text-neutral-500">
-                  none yet
-                </p>
+                <p className="text-sm text-secondary">none yet</p>
               ) : (
                 state.segments.map((segment) => (
                   <div
@@ -284,12 +264,10 @@ export function StorageEngineSimulator() {
                     className={`min-w-[7rem] border rounded p-3 transition-colors duration-300 ${
                       flashSet.has(segment.id)
                         ? "border-orange-500 bg-orange-50 dark:bg-orange-950"
-                        : "border-neutral-300 dark:border-neutral-700"
+                        : "border-[color:var(--color-border-default)]"
                     }`}
                   >
-                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
-                      segment {segment.id}
-                    </p>
+                    <p className="text-xs text-secondary mb-1">segment {segment.id}</p>
                     <p className="font-mono text-sm">{segment.keys.join(", ")}</p>
                   </div>
                 ))
