@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
+import { Badge, Button, SegmentedControl, SegmentedControlItem } from "@astryxdesign/core";
 import {
   StreamEvent,
   ProcessedEvent,
@@ -46,6 +47,12 @@ const WINDOW_TYPE_LABELS: Record<WindowType, string> = {
   tumbling: "Tumbling (fixed, non-overlapping)",
   sliding: "Sliding (fixed, overlapping)",
   session: "Session (gap-based, variable length)",
+};
+
+const WINDOW_TYPE_SEGMENT_LABELS: Record<WindowType, string> = {
+  tumbling: "Tumbling",
+  sliding: "Sliding",
+  session: "Session",
 };
 
 // Every bucket that any scan could ever land in, computed once from the full fixed
@@ -104,15 +111,10 @@ function vizReducer(state: VizState, action: VizAction): VizState {
 
 function EventChip({ event, wasLate }: { event: ProcessedEvent; wasLate: boolean }) {
   return (
-    <span
-      className={`inline-block rounded border px-2 py-0.5 text-xs font-mono ${
-        wasLate
-          ? "border-amber-400 dark:border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300"
-          : "border-blue-400 dark:border-blue-600 bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300"
-      }`}
-    >
-      {event.id} ({event.eventTimeMs}ms)
-    </span>
+    <Badge
+      variant={wasLate ? "warning" : "success"}
+      label={`${event.id} (${event.eventTimeMs}ms)`}
+    />
   );
 }
 
@@ -150,87 +152,68 @@ export function StreamWindowVisualizer() {
   const sessionCount = sessionAssignments.length > 0 ? Math.max(...sessionAssignments) + 1 : 0;
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div>
         <p className="text-sm font-medium mb-1">
           Warehouse scan stream ({SCAN_EVENTS.length} scans, arriving out of event-time order)
         </p>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        <p className="text-xs text-secondary">
           Scanners buffer scans locally and upload them in a batch when docked, so a
           scan&rsquo;s event-time (when it happened) can lag well behind its arrival-time
           (when the stream processor sees it).
         </p>
       </div>
 
-      <fieldset className="space-y-1.5">
-        <legend className="text-sm font-medium mb-1">Window type</legend>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Window type">
-          {WINDOW_TYPES.map((wt) => (
-            <button
-              key={wt}
-              type="button"
-              aria-pressed={state.windowType === wt}
-              onClick={() => dispatch({ type: "setWindowType", windowType: wt })}
-              className={`px-2.5 py-1 rounded border text-xs ${
-                state.windowType === wt
-                  ? "border-orange-500 dark:border-orange-400 bg-orange-50 dark:bg-orange-950/40 text-orange-800 dark:text-orange-300"
-                  : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400"
-              }`}
-            >
-              {WINDOW_TYPE_LABELS[wt]}
-            </button>
-          ))}
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="space-y-1.5">
+          <SegmentedControl
+            label="Window type"
+            value={state.windowType}
+            onChange={(value) =>
+              dispatch({ type: "setWindowType", windowType: value as WindowType })
+            }
+          >
+            {WINDOW_TYPES.map((wt) => (
+              <SegmentedControlItem key={wt} value={wt} label={WINDOW_TYPE_SEGMENT_LABELS[wt]} />
+            ))}
+          </SegmentedControl>
+          <p className="text-xs text-secondary">{WINDOW_TYPE_LABELS[state.windowType]}</p>
         </div>
-      </fieldset>
 
-      <fieldset className="space-y-1.5">
-        <legend className="text-sm font-medium mb-1">Allowed lateness</legend>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Allowed lateness threshold">
-          {ALLOWED_LATENESS_OPTIONS.map((ms) => (
-            <button
-              key={ms}
-              type="button"
-              aria-pressed={state.allowedLatenessMs === ms}
-              onClick={() => dispatch({ type: "setAllowedLateness", allowedLatenessMs: ms })}
-              className={`px-2.5 py-1 rounded border text-xs font-mono ${
-                state.allowedLatenessMs === ms
-                  ? "border-orange-500 dark:border-orange-400 bg-orange-50 dark:bg-orange-950/40 text-orange-800 dark:text-orange-300"
-                  : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400"
-              }`}
-            >
-              {ms}ms
-            </button>
-          ))}
+        <div className="space-y-1.5">
+          <SegmentedControl
+            label="Allowed lateness"
+            value={String(state.allowedLatenessMs)}
+            onChange={(value) =>
+              dispatch({ type: "setAllowedLateness", allowedLatenessMs: Number(value) })
+            }
+          >
+            {ALLOWED_LATENESS_OPTIONS.map((ms) => (
+              <SegmentedControlItem key={ms} value={String(ms)} label={`${ms}ms`} />
+            ))}
+          </SegmentedControl>
         </div>
-      </fieldset>
+      </div>
 
       <div className="flex items-center gap-2">
-        <button
-          type="button"
+        <Button
+          label="Step back one scan"
+          variant="secondary"
           onClick={() => dispatch({ type: "back" })}
-          disabled={!started}
-          aria-label="Step back one scan"
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm disabled:opacity-30"
+          isDisabled={!started}
         >
           ← Back
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          label="Step forward one scan"
+          variant="primary"
           onClick={() => dispatch({ type: "step" })}
-          disabled={atEnd}
-          aria-label="Step forward one scan"
-          className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm disabled:opacity-40"
+          isDisabled={atEnd}
         >
           Step →
-        </button>
-        <button
-          type="button"
-          onClick={() => dispatch({ type: "reset" })}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-        >
-          Reset
-        </button>
-        <span className="text-xs text-neutral-500 dark:text-neutral-500">
+        </Button>
+        <Button label="Reset" variant="secondary" onClick={() => dispatch({ type: "reset" })} />
+        <span className="text-xs text-secondary">
           {started ? `Scan ${state.stepIndex + 1} of ${ARRIVAL_ORDER.length}` : "Not started"}
           {currentWatermarkMs !== null ? ` · watermark ${currentWatermarkMs}ms` : ""}
         </span>
@@ -251,16 +234,16 @@ export function StreamWindowVisualizer() {
               return (
                 <div
                   key={idx}
-                  className="min-w-[9rem] rounded border border-neutral-300 dark:border-neutral-700 p-2 space-y-1.5"
+                  className="min-w-[9rem] rounded border border-[color:var(--color-border-default)] p-2 space-y-1.5"
                 >
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  <p className="text-xs text-secondary">
                     Window {idx} [{idx * WINDOW_SIZE_MS}–{(idx + 1) * WINDOW_SIZE_MS}ms)
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {members.length > 0 ? (
                       members.map((e) => <EventChip key={e.id} event={e} wasLate={e.wasLate} />)
                     ) : (
-                      <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">empty</span>
+                      <span className="text-xs text-secondary italic">empty</span>
                     )}
                   </div>
                 </div>
@@ -278,16 +261,16 @@ export function StreamWindowVisualizer() {
               return (
                 <div
                   key={start}
-                  className="min-w-[9rem] rounded border border-neutral-300 dark:border-neutral-700 p-2 space-y-1.5"
+                  className="min-w-[9rem] rounded border border-[color:var(--color-border-default)] p-2 space-y-1.5"
                 >
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  <p className="text-xs text-secondary">
                     Window @{start} [{start}–{start + WINDOW_SIZE_MS}ms)
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {members.length > 0 ? (
                       members.map((e) => <EventChip key={e.id} event={e} wasLate={e.wasLate} />)
                     ) : (
-                      <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">empty</span>
+                      <span className="text-xs text-secondary italic">empty</span>
                     )}
                   </div>
                 </div>
@@ -299,7 +282,7 @@ export function StreamWindowVisualizer() {
         {state.windowType === "session" && (
           <div className="flex flex-wrap gap-3">
             {sessionCount === 0 && (
-              <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">
+              <span className="text-xs text-secondary italic">
                 No sessions yet — step forward to admit scans.
               </span>
             )}
@@ -308,9 +291,9 @@ export function StreamWindowVisualizer() {
               return (
                 <div
                   key={sessionIdx}
-                  className="min-w-[9rem] rounded border border-neutral-300 dark:border-neutral-700 p-2 space-y-1.5"
+                  className="min-w-[9rem] rounded border border-[color:var(--color-border-default)] p-2 space-y-1.5"
                 >
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  <p className="text-xs text-secondary">
                     Session {sessionIdx} (closes after a {SESSION_GAP_MS}ms gap with no scans)
                   </p>
                   <div className="flex flex-wrap gap-1">
@@ -332,15 +315,10 @@ export function StreamWindowVisualizer() {
         <div className="flex flex-wrap gap-1.5 min-h-[1.75rem]">
           {dropped.length > 0 ? (
             dropped.map((e) => (
-              <span
-                key={e.id}
-                className="inline-block rounded border border-red-400 dark:border-red-600 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300 px-2 py-0.5 text-xs font-mono line-through decoration-red-500"
-              >
-                {e.id} ({e.eventTimeMs}ms)
-              </span>
+              <Badge key={e.id} variant="error" label={`${e.id} (${e.eventTimeMs}ms)`} />
             ))
           ) : (
-            <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">none yet</span>
+            <span className="text-xs text-secondary italic">none yet</span>
           )}
         </div>
       </div>
