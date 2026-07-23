@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useState } from "react";
+import { Button } from "@astryxdesign/core";
 import { hashToRingPosition, assignKeyToNode } from "./partitioning-logic";
 
 const RING_SIZE = 360;
@@ -172,7 +173,7 @@ export function PartitioningRing() {
   };
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
         <div className="flex justify-center">
           <svg viewBox="0 0 320 320" className="w-full max-w-[320px]">
@@ -181,7 +182,7 @@ export function PartitioningRing() {
               cy={CENTER}
               r={RADIUS}
               fill="none"
-              className="stroke-neutral-300 dark:stroke-neutral-700"
+              className="stroke-[color:var(--color-border-default)]"
               strokeWidth={1.5}
             />
             {sortedNodes.length > 1 && sortedNodes.map((node, i) => {
@@ -222,7 +223,7 @@ export function PartitioningRing() {
                     x={x}
                     y={y - 10}
                     textAnchor="middle"
-                    className="fill-neutral-500 dark:fill-neutral-400"
+                    className="fill-[var(--color-text-secondary)]"
                     fontSize={8}
                   >
                     {key.label}
@@ -240,14 +241,14 @@ export function PartitioningRing() {
                     r={9}
                     className={colorFor(node.id)}
                     fill="currentColor"
-                    stroke="var(--background, white)"
+                    stroke="var(--color-background-surface)"
                     strokeWidth={2}
                   />
                   <text
                     x={x}
                     y={y + (y > CENTER ? 20 : -14)}
                     textAnchor="middle"
-                    className="fill-neutral-800 dark:fill-neutral-200 font-medium"
+                    className="fill-[var(--color-text-primary)] font-medium"
                     fontSize={10}
                   >
                     {node.label}
@@ -260,7 +261,7 @@ export function PartitioningRing() {
 
         <div className="space-y-4">
           <div className="space-y-2">
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs text-secondary">
               Nodes own the arc of the ring counter-clockwise back to the
               previous node — a key lands on whichever node is next
               clockwise from its hash position.
@@ -269,20 +270,20 @@ export function PartitioningRing() {
               {sortedNodes.map((node) => (
                 <div
                   key={node.id}
-                  className="flex items-center gap-2 border border-neutral-300 dark:border-neutral-700 rounded px-2 py-1 text-xs"
+                  className="flex items-center gap-2 border border-[color:var(--color-border-default)] rounded px-2 py-1 text-xs"
                 >
                   <span className={`w-2 h-2 rounded-full ${colorFor(node.id)}`} style={{ backgroundColor: "currentColor" }} />
                   <span className="font-mono">{node.label}</span>
-                  <span className="text-neutral-500 dark:text-neutral-500">
+                  <span className="text-secondary">
                     {state.keys.filter((k) => k.nodeId === node.id).length} keys
                   </span>
-                  <button
+                  <Button
+                    label="remove"
+                    variant="destructive"
+                    size="sm"
                     onClick={() => dispatch({ type: "removeNode", id: node.id })}
-                    disabled={state.nodes.length <= 1}
-                    className="text-red-600 dark:text-red-400 hover:underline disabled:opacity-30 disabled:no-underline"
-                  >
-                    remove
-                  </button>
+                    isDisabled={state.nodes.length <= 1}
+                  />
                 </div>
               ))}
             </div>
@@ -292,43 +293,40 @@ export function PartitioningRing() {
                 onChange={(e) => setNodeLabel(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submitNode()}
                 placeholder="new node name"
-                className="border border-neutral-400 dark:border-neutral-600 rounded px-2 py-1 text-sm bg-transparent w-36"
+                className="border border-[color:var(--color-border-default)] rounded px-2 py-1 text-sm bg-transparent w-36"
               />
-              <button
-                onClick={submitNode}
-                className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm"
-              >
-                add node
-              </button>
+              <Button label="add node" variant="primary" onClick={submitNode} />
             </div>
           </div>
 
-          <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-800 pt-4">
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">Keys</p>
+          <div className="space-y-2 border-t border-[color:var(--color-border-default)] pt-4">
+            <p className="text-xs text-secondary">Keys</p>
             <div className="flex flex-wrap gap-2">
               {state.keys.map((key) => (
                 <div
                   key={key.id}
                   className={`flex items-center gap-1 border rounded px-2 py-1 text-xs ${
                     movedSet.has(key.id)
-                      ? "border-orange-500 bg-orange-50 dark:bg-orange-950"
-                      : "border-neutral-300 dark:border-neutral-700"
+                      ? "border-[color:var(--color-accent)] bg-[color:var(--color-accent-muted)]"
+                      : "border-[color:var(--color-border-default)]"
                   }`}
                 >
                   <span className="font-mono">{key.label}</span>
                   <span className={`${colorFor(key.nodeId)}`}>
                     → {state.nodes.find((n) => n.id === key.nodeId)?.label}
                   </span>
-                  <button
+                  <Button
+                    label={`remove ${key.label}`}
+                    variant="ghost"
+                    size="sm"
                     onClick={() => dispatch({ type: "removeKey", id: key.id })}
-                    className="text-neutral-500 dark:text-neutral-500 hover:underline"
                   >
                     ×
-                  </button>
+                  </Button>
                 </div>
               ))}
               {state.keys.length === 0 && (
-                <p className="text-sm text-neutral-500 dark:text-neutral-500">no keys yet</p>
+                <p className="text-sm text-secondary">no keys yet</p>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -337,20 +335,14 @@ export function PartitioningRing() {
                 onChange={(e) => setKeyLabel(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submitKey()}
                 placeholder="new key name"
-                className="border border-neutral-400 dark:border-neutral-600 rounded px-2 py-1 text-sm bg-transparent w-36"
+                className="border border-[color:var(--color-border-default)] rounded px-2 py-1 text-sm bg-transparent w-36"
               />
-              <button
-                onClick={submitKey}
-                className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm"
-              >
-                add key
-              </button>
-              <button
+              <Button label="add key" variant="primary" onClick={submitKey} />
+              <Button
+                label="reset"
+                variant="secondary"
                 onClick={() => dispatch({ type: "reset" })}
-                className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-              >
-                reset
-              </button>
+              />
             </div>
           </div>
         </div>
