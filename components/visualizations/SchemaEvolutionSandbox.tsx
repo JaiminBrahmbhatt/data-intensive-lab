@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer, useState } from "react";
-import { Badge, Button, TextInput } from "@astryxdesign/core";
+import { Badge, Button, CheckboxInput, TextInput } from "@astryxdesign/core";
 import { isBackwardCompatible, Encoding, FieldChange } from "./schema-logic";
 
 type DataType = "string" | "number" | "boolean" | "timestamp";
@@ -273,14 +273,18 @@ export function SchemaEvolutionSandbox() {
             <option value="timestamp">timestamp</option>
           </select>
         </div>
-        <label className="flex items-center gap-2 text-sm pb-1">
-          <input type="checkbox" checked={addRequired} onChange={(e) => setAddRequired(e.target.checked)} />
-          required
-        </label>
-        <label className="flex items-center gap-2 text-sm pb-1">
-          <input type="checkbox" checked={addHasDefault} onChange={(e) => setAddHasDefault(e.target.checked)} />
-          has a default value
-        </label>
+        <CheckboxInput
+          label="required"
+          size="sm"
+          value={addRequired}
+          onChange={(checked) => setAddRequired(checked)}
+        />
+        <CheckboxInput
+          label="has a default value"
+          size="sm"
+          value={addHasDefault}
+          onChange={(checked) => setAddHasDefault(checked)}
+        />
         <Button label="add field" variant="primary" onClick={submitAdd} />
         <Button label="reset" variant="secondary" onClick={() => dispatch({ type: "reset" })} />
       </div>
