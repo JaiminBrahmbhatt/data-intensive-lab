@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Tab, TabList } from "@astryxdesign/core";
 
 // A single fixed example dataset — a recipe, its author, and its
 // ingredients — rendered three ways. All data below is static and
@@ -106,7 +107,7 @@ const tabs: { id: Tab; label: string }[] = [
 
 function Th({ children }: { children: React.ReactNode }) {
   return (
-    <th className="text-left px-2 py-1 border-b border-neutral-300 dark:border-neutral-700 font-medium">
+    <th className="text-left px-2 py-1 border-b border-[color:var(--color-border-default)] font-medium">
       {children}
     </th>
   );
@@ -123,7 +124,7 @@ function Td({
 }) {
   return (
     <td
-      className={`px-2 py-1 border-b border-neutral-200 dark:border-neutral-800 ${
+      className={`px-2 py-1 border-b border-[color:var(--color-border-default)] ${
         pk
           ? "text-orange-700 dark:text-orange-400 font-semibold"
           : fk
@@ -144,7 +145,7 @@ function TableCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="border border-neutral-300 dark:border-neutral-700 rounded p-3 overflow-x-auto">
+    <div className="border border-[color:var(--color-border-default)] rounded p-3 overflow-x-auto">
       <p className="text-sm font-medium mb-2">{title}</p>
       <table className="text-xs w-full border-collapse">{children}</table>
     </div>
@@ -155,26 +156,16 @@ export function DataModelToggle() {
   const [tab, setTab] = useState<Tab>("relational");
 
   return (
-    <div className="space-y-4 border border-neutral-300 dark:border-neutral-700 rounded p-6">
-      <div className="flex flex-wrap gap-2">
+    <div className="space-y-4 border border-[color:var(--color-border-default)] rounded p-6">
+      <TabList value={tab} onChange={(value) => setTab(value as Tab)}>
         {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`px-3 py-1 rounded text-sm ${
-              tab === t.id
-                ? "bg-orange-600 text-white"
-                : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
-            }`}
-          >
-            {t.label}
-          </button>
+          <Tab key={t.id} value={t.id} label={t.label} />
         ))}
-      </div>
+      </TabList>
 
       {tab === "relational" && (
         <div className="space-y-4">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             Orange = primary key. Purple = foreign key. Three normalized
             tables, joined at query time.
           </p>
@@ -260,12 +251,12 @@ export function DataModelToggle() {
 
       {tab === "document" && (
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             One recipe as a single self-contained document. The author and
             every ingredient are embedded inline — no joins needed to read
             the whole recipe back.
           </p>
-          <pre className="text-xs bg-neutral-100 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded p-3 overflow-x-auto">
+          <pre className="text-xs bg-muted border border-[color:var(--color-border-default)] rounded p-3 overflow-x-auto">
             <code>{JSON.stringify(documentExample, null, 2)}</code>
           </pre>
         </div>
@@ -273,7 +264,7 @@ export function DataModelToggle() {
 
       {tab === "graph" && (
         <div className="space-y-2">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          <p className="text-xs text-secondary">
             Nodes for the author, both recipes, and every ingredient. Notice
             &ldquo;cumin&rdquo; has two incoming USES edges — it is shared
             between recipes rather than duplicated.
