@@ -40,7 +40,8 @@ export default function RootLayout({
         <script>
           {`(function () {
             try {
-              var isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+              var stored = window.localStorage.getItem("theme-preference");
+              var isDark = stored === "dark" || (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
               document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
             } catch (e) {}
           })();`}
