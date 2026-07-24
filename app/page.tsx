@@ -1,49 +1,50 @@
-import Link from "next/link";
-import { Card, Button } from "@astryxdesign/core";
 import { chapters } from "@/content/chapters";
+import {
+  ChapterGroupRows,
+  HeroCTAs,
+  SignInNote,
+} from "@/components/home/HomeClientSections";
+
+const PARTS = [
+  "Foundations of Data Systems",
+  "Distributed Data",
+  "Derived Data",
+] as const;
 
 export default function Home() {
-  const parts = Array.from(new Set(chapters.map((c) => c.part)));
+  const firstChapter = chapters[0];
 
   return (
-    <main className="max-w-3xl mx-auto px-4 py-12 space-y-10">
-      {/* padding is Astryx's native spacing step (8 = 32px), not Tailwind's p-8 */}
-      <Card padding={8} className="space-y-4">
-        <h1 className="text-3xl font-bold text-primary">
-          Designing Data-Intensive Applications, interactively
+    <main className="max-w-5xl mx-auto px-4">
+      <section className="pt-20 pb-14 md:pt-24 md:pb-16">
+        <span className="block text-[13px] uppercase tracking-[0.08em] text-accent mb-4">
+          12 chapters · distributed &amp; data systems
+        </span>
+        <h1 className="font-heading font-extrabold text-[clamp(38px,5.6vw,68px)] leading-[1.05] tracking-[-0.02em] max-w-[16ch] mb-6 text-primary">
+          Designing data-intensive systems, by building them.
         </h1>
-        <p className="text-secondary">
-          Twelve chapters, each with a deep explanation, a hand-built
-          interactive visualization, a quiz, and flashcards. Sign in with
-          Google to sync your progress across devices — or just start
-          reading below.
+        <p className="text-lg leading-relaxed max-w-[56ch] text-secondary mb-8">
+          Each chapter pairs a clear explanation with a working simulation, a
+          quiz, and flashcards — all twelve, built and ready.
         </p>
-        <Button label="Browse chapters" variant="primary" href="#chapters" />
-      </Card>
+        <HeroCTAs firstChapterSlug={firstChapter.slug} />
+        <SignInNote />
+      </section>
 
-      <div id="chapters" className="space-y-10">
-        {parts.map((part) => (
-          <section key={part}>
-            <h2 className="text-xl font-semibold mb-3 text-primary">
+      <hr className="border-t-2 border-[color:var(--color-border-default)]" />
+
+      <section id="chapters" className="pt-12 pb-24 space-y-10">
+        {PARTS.map((part) => (
+          <div key={part}>
+            <span className="block text-[13px] uppercase tracking-[0.08em] text-accent mb-2">
               {part}
-            </h2>
-            <ul className="space-y-2">
-              {chapters
-                .filter((c) => c.part === part)
-                .map((c) => (
-                  <li key={c.slug}>
-                    <Link
-                      href={`/chapters/${c.slug}`}
-                      className="hover:underline text-primary"
-                    >
-                      {c.number}. {c.title}
-                    </Link>
-                  </li>
-                ))}
-            </ul>
-          </section>
+            </span>
+            <ChapterGroupRows
+              chapters={chapters.filter((c) => c.part === part)}
+            />
+          </div>
         ))}
-      </div>
+      </section>
     </main>
   );
 }
