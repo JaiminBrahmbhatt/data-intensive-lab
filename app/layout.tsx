@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Hanken_Grotesk, Source_Serif_4, JetBrains_Mono } from "next/font/google";
+import { Archivo, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppTheme } from "@/components/layout/AppTheme";
 import { Nav } from "@/components/layout/Nav";
@@ -10,13 +10,8 @@ import { AuthProvider } from "@/components/auth/AuthProvider";
 // @font-face rules exist on the page — ddiaTheme's typography config only
 // names these families, it doesn't load them (Astryx never does font
 // loading itself; see TypographyRole's own doc comment).
-const hankenGrotesk = Hanken_Grotesk({
-  variable: "--font-hanken-grotesk",
-  subsets: ["latin"],
-});
-
-const sourceSerif4 = Source_Serif_4({
-  variable: "--font-source-serif-4",
+const archivo = Archivo({
+  variable: "--font-archivo",
   subsets: ["latin"],
 });
 
@@ -38,7 +33,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${hankenGrotesk.variable} ${sourceSerif4.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${archivo.variable} ${jetbrainsMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>
