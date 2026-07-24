@@ -12,12 +12,23 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-hanken-grotesk);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
 body {
   background: var(--color-background-body);
   color: var(--color-text-primary);
   font-family: var(--font-family-body);
+}
+
+/* ddiaTheme's typography config sets one body family for both modes (Astryx
+   has no light/dark switch for font-family, only for color via light-dark());
+   the "Modern Academic" light theme calls for a serif reading face, so it's
+   applied here instead, scoped to light mode only. Targets text elements
+   directly (not just .prose) because Astryx's own reset sets font-family on
+   `:where(p)` etc. directly, which wins over inheriting from an ancestor
+   regardless of that ancestor's specificity. */
+[data-theme="light"] .prose :where(p, li, blockquote, td, th, dt, dd) {
+  font-family: var(--font-source-serif-4), Georgia, serif;
 }
