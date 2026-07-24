@@ -52,7 +52,7 @@ export function Nav() {
   const { mode, toggle } = useThemeMode();
 
   return (
-    <nav className="border-b border-[color:var(--color-border-default)] bg-surface py-4">
+    <nav className="border-b-2 border-[color:var(--color-border-default)] bg-surface py-4">
       <div className="max-w-5xl mx-auto px-4 flex items-center justify-between">
         <Link href="/" className="font-semibold text-primary">
           data-intensive-lab
