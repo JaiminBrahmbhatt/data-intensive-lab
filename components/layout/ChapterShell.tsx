@@ -1,13 +1,6 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  AppShell,
-  ProgressBar,
-  SideNav,
-  SideNavItem,
-  SideNavSection,
-} from "@astryxdesign/core";
 
 interface Heading {
   id: string;
@@ -16,7 +9,6 @@ interface Heading {
 
 export function ChapterShell({ children }: { children: ReactNode }) {
   const [headings, setHeadings] = useState<Heading[]>([]);
-  const [progress, setProgress] = useState(0);
 
   useEffect(() => {
     // Headings only exist client-side after mount; see AppTheme.tsx for the
@@ -30,47 +22,23 @@ export function ChapterShell({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  useEffect(() => {
-    let frame: number | null = null;
-    const updateProgress = () => {
-      frame = null;
-      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-      const pct = scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0;
-      setProgress(Math.min(100, Math.max(0, pct)));
-    };
-    const onScrollOrResize = () => {
-      if (frame === null) frame = requestAnimationFrame(updateProgress);
-    };
-
-    updateProgress();
-    window.addEventListener("scroll", onScrollOrResize, { passive: true });
-    window.addEventListener("resize", onScrollOrResize);
-    return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", onScrollOrResize);
-      window.removeEventListener("resize", onScrollOrResize);
-    };
-  }, []);
-
   return (
-    <AppShell
-      height="auto"
-      contentPadding={0}
-      sideNav={
-        <SideNav
-          topContent={
-            <ProgressBar value={progress} label="Reading progress" isLabelHidden />
-          }
-        >
-          <SideNavSection title="On this page">
+    <div className="max-w-5xl mx-auto px-4 grid grid-cols-1 md:grid-cols-[1fr_200px] gap-16 items-start">
+      <div className="min-w-0">{children}</div>
+      {headings.length > 0 && (
+        <aside className="sticky top-6 hidden md:block">
+          <p className="text-xs uppercase tracking-[0.08em] text-secondary mb-3">
+            On this page
+          </p>
+          <nav className="flex flex-col gap-2.5 text-[13px]">
             {headings.map((heading) => (
-              <SideNavItem key={heading.id} label={heading.text} href={`#${heading.id}`} />
+              <a key={heading.id} href={`#${heading.id}`} className="text-primary">
+                {heading.text}
+              </a>
             ))}
-          </SideNavSection>
-        </SideNav>
-      }
-    >
-      {children}
-    </AppShell>
+          </nav>
+        </aside>
+      )}
+    </div>
   );
 }
