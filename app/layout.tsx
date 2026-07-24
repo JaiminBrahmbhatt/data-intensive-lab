@@ -1,17 +1,27 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Hanken_Grotesk, Source_Serif_4, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { AppTheme } from "@/components/layout/AppTheme";
 import { Nav } from "@/components/layout/Nav";
 import { Footer } from "@/components/layout/Footer";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// Loaded here (self-hosted, no runtime request to Google) so their
+// @font-face rules exist on the page — ddiaTheme's typography config only
+// names these families, it doesn't load them (Astryx never does font
+// loading itself; see TypographyRole's own doc comment).
+const hankenGrotesk = Hanken_Grotesk({
+  variable: "--font-hanken-grotesk",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const sourceSerif4 = Source_Serif_4({
+  variable: "--font-source-serif-4",
+  subsets: ["latin"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
@@ -28,14 +38,27 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${hankenGrotesk.variable} ${sourceSerif4.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
+      <head>
+        <script>
+          {`(function () {
+            try {
+              var isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+              document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+            } catch (e) {}
+          })();`}
+        </script>
+      </head>
       <body className="min-h-full flex flex-col">
-        <AuthProvider>
-          <Nav />
-          {children}
-          <Footer />
-        </AuthProvider>
+        <AppTheme>
+          <AuthProvider>
+            <Nav />
+            {children}
+            <Footer />
+          </AuthProvider>
+        </AppTheme>
       </body>
     </html>
   );

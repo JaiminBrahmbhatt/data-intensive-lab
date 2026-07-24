@@ -75,11 +75,11 @@ export function UnbundlingDiagram() {
   const selectedView = derivedViews.find((v) => v.id === selected) ?? null;
 
   return (
-    <div className="space-y-3 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-3 border border-[color:var(--color-border-default)] rounded p-6">
       <p className="text-sm font-medium">
         One log, four derived views
       </p>
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+      <p className="text-xs text-secondary">
         A neighborhood library&rsquo;s event log records every BookAdded,
         CheckedOut, and Returned event. Nothing downstream is written to
         directly &mdash; each view below is entirely rebuilt by consuming
@@ -101,8 +101,8 @@ export function UnbundlingDiagram() {
                 strokeWidth={isSelected ? 3 : 1.5}
                 className={
                   isSelected
-                    ? "stroke-orange-500 dark:stroke-orange-400"
-                    : "stroke-neutral-300 dark:stroke-neutral-700"
+                    ? "stroke-[color:var(--color-accent)]"
+                    : "stroke-[color:var(--color-border-default)]"
                 }
               />
             );
@@ -118,8 +118,8 @@ export function UnbundlingDiagram() {
               rx={6}
               className={
                 selected
-                  ? "fill-orange-100 dark:fill-orange-950 stroke-orange-500 dark:stroke-orange-400"
-                  : "fill-neutral-100 dark:fill-neutral-900 stroke-neutral-500 dark:stroke-neutral-500"
+                  ? "fill-[color:var(--color-accent-muted)] stroke-[color:var(--color-accent)]"
+                  : "fill-[color:var(--color-background-muted)] stroke-[color:var(--color-border-strong)]"
               }
               strokeWidth={2}
             />
@@ -127,7 +127,7 @@ export function UnbundlingDiagram() {
               x={LOG_X}
               y={LOG_Y - 4}
               textAnchor="middle"
-              className="fill-neutral-900 dark:fill-neutral-100 font-medium"
+              className="fill-[var(--color-text-primary)] font-medium"
               fontSize={13}
             >
               Library event log
@@ -136,7 +136,7 @@ export function UnbundlingDiagram() {
               x={LOG_X}
               y={LOG_Y + 14}
               textAnchor="middle"
-              className="fill-neutral-500 dark:fill-neutral-400"
+              className="fill-[var(--color-text-secondary)]"
               fontSize={10}
             >
               BookAdded · CheckedOut · Returned
@@ -160,7 +160,7 @@ export function UnbundlingDiagram() {
                     setSelected(isSelected ? null : v.id);
                   }
                 }}
-                className="cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 dark:focus-visible:outline-orange-400"
+                className="cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-accent)]"
               >
                 <rect
                   x={v.x}
@@ -179,7 +179,7 @@ export function UnbundlingDiagram() {
                     height={NODE_HEIGHT + 6}
                     rx={8}
                     fill="none"
-                    className="stroke-orange-500 dark:stroke-orange-400"
+                    className="stroke-[color:var(--color-accent)]"
                     strokeWidth={2}
                     strokeDasharray="4 3"
                   />
@@ -188,7 +188,7 @@ export function UnbundlingDiagram() {
                   x={v.x + NODE_WIDTH / 2}
                   y={NODE_Y - 8}
                   textAnchor="middle"
-                  className="fill-neutral-900 dark:fill-neutral-100 font-medium"
+                  className="fill-[var(--color-text-primary)] font-medium"
                   fontSize={12}
                 >
                   {v.label}
@@ -197,7 +197,7 @@ export function UnbundlingDiagram() {
                   x={v.x + NODE_WIDTH / 2}
                   y={NODE_Y + 10}
                   textAnchor="middle"
-                  className="fill-neutral-600 dark:fill-neutral-400"
+                  className="fill-[var(--color-text-secondary)]"
                   fontSize={9.5}
                 >
                   {v.sublabel}
@@ -206,7 +206,7 @@ export function UnbundlingDiagram() {
                   x={v.x + NODE_WIDTH / 2}
                   y={NODE_Y + 26}
                   textAnchor="middle"
-                  className="fill-neutral-500 dark:fill-neutral-500 italic"
+                  className="fill-[var(--color-text-secondary)] italic"
                   fontSize={9}
                 >
                   {v.optimizedFor}
@@ -218,7 +218,7 @@ export function UnbundlingDiagram() {
       </div>
 
       <div
-        className="text-sm min-h-[3.5rem] border-t border-neutral-200 dark:border-neutral-800 pt-3"
+        className="text-sm min-h-[3.5rem] border-t border-[color:var(--color-border-default)] pt-3"
         aria-live="polite"
         aria-atomic="true"
       >
@@ -228,7 +228,7 @@ export function UnbundlingDiagram() {
             {selectedView.caption}
           </>
         ) : (
-          <span className="text-neutral-500 dark:text-neutral-400 italic">
+          <span className="text-secondary italic">
             No view selected. Click any derived view above to trace its path
             from the log and read what it&rsquo;s optimized for.
           </span>

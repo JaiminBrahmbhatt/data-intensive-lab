@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Slider } from "@astryxdesign/core";
 import { percentile, buildHistogram } from "./load-logic";
 
 const TICK_MS = 300;
@@ -53,63 +54,59 @@ export function LoadSimulator() {
   );
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Request rate: {requestRate} req/s
-          <input
-            type="range"
-            min={1}
-            max={1000}
-            step={1}
-            value={requestRate}
-            onChange={(e) => setRequestRate(Number(e.target.value))}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Mean latency: {meanMs}ms
-          <input
-            type="range"
-            min={5}
-            max={500}
-            step={5}
-            value={meanMs}
-            onChange={(e) => setMeanMs(Number(e.target.value))}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          Latency variance (stddev): {stddevMs}ms
-          <input
-            type="range"
-            min={0}
-            max={200}
-            step={5}
-            value={stddevMs}
-            onChange={(e) => setStddevMs(Number(e.target.value))}
-            className="w-full"
-          />
-        </label>
+        {/* Slider props are a discriminated union (single vs. range), so TS
+            can't infer inline callback param types — annotate explicitly. */}
+        <Slider
+          label="Request rate"
+          value={requestRate}
+          onChange={(value: number) => setRequestRate(value)}
+          min={1}
+          max={1000}
+          step={1}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value} req/s`}
+        />
+        <Slider
+          label="Mean latency"
+          value={meanMs}
+          onChange={(value: number) => setMeanMs(value)}
+          min={5}
+          max={500}
+          step={5}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}ms`}
+        />
+        <Slider
+          label="Latency variance (stddev)"
+          value={stddevMs}
+          onChange={(value: number) => setStddevMs(value)}
+          min={0}
+          max={200}
+          step={5}
+          valueDisplay="text"
+          formatValue={(value: number) => `${value}ms`}
+        />
       </div>
 
       <div className="grid grid-cols-3 gap-4 text-center">
-        <div className="border border-neutral-300 dark:border-neutral-700 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">p50</p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3">
+          <p className="text-xs text-secondary">p50</p>
           <p className="text-2xl font-semibold">{p50}ms</p>
         </div>
-        <div className="border border-neutral-300 dark:border-neutral-700 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">p95</p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3">
+          <p className="text-xs text-secondary">p95</p>
           <p className="text-2xl font-semibold">{p95}ms</p>
         </div>
-        <div className="border border-neutral-300 dark:border-neutral-700 rounded p-3">
-          <p className="text-xs text-neutral-600 dark:text-neutral-400">p99</p>
+        <div className="border border-[color:var(--color-border-default)] rounded p-3">
+          <p className="text-xs text-secondary">p99</p>
           <p className="text-2xl font-semibold">{p99}ms</p>
         </div>
       </div>
 
       <div className="space-y-1">
-        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+        <p className="text-xs text-secondary">
           Latency distribution ({sorted.length} sampled requests)
         </p>
         <div className="flex items-end gap-0.5 h-32">
@@ -122,7 +119,7 @@ export function LoadSimulator() {
             />
           ))}
         </div>
-        <div className="flex justify-between text-xs text-neutral-600 dark:text-neutral-400">
+        <div className="flex justify-between text-xs text-secondary">
           <span>{histogram.min}ms</span>
           <span>{histogram.max}ms</span>
         </div>

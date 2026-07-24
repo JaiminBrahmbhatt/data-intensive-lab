@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
+import { Button, Slider } from "@astryxdesign/core";
 import { quorumGuaranteesConsistency, readSetOverlapsWriteSet } from "./quorum-logic";
 
 const MIN_N = 3;
@@ -85,33 +86,25 @@ function NodeToggleGrid({
   selected,
   onToggle,
   selectedLabel,
-  colorClass,
 }: {
   nodeIds: string[];
   selected: string[];
   onToggle: (id: string) => void;
   selectedLabel: (id: string) => string;
-  colorClass: string;
 }) {
   return (
     <div className="flex flex-wrap gap-2">
       {nodeIds.map((id) => {
         const isSelected = selected.includes(id);
         return (
-          <button
+          <Button
             key={id}
-            type="button"
+            label={id}
+            variant={isSelected ? "primary" : "ghost"}
             aria-pressed={isSelected}
             aria-label={`${id}, ${isSelected ? selectedLabel(id) : "not selected"}`}
             onClick={() => onToggle(id)}
-            className={`w-12 h-12 rounded-full border-2 text-xs font-medium flex items-center justify-center transition-colors ${
-              isSelected
-                ? colorClass
-                : "border-neutral-300 dark:border-neutral-700 text-neutral-500 dark:text-neutral-500"
-            }`}
-          >
-            {id}
-          </button>
+          />
         );
       })}
     </div>
@@ -148,49 +141,42 @@ export function QuorumSimulator() {
   }
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          N (total nodes): {state.n}
-          <input
-            type="range"
-            min={MIN_N}
-            max={MAX_N}
-            step={1}
-            value={state.n}
-            onChange={(e) => dispatch({ type: "setN", n: Number(e.target.value) })}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          W (write quorum): {state.w}
-          <input
-            type="range"
-            min={1}
-            max={state.n}
-            step={1}
-            value={state.w}
-            onChange={(e) => dispatch({ type: "setW", w: Number(e.target.value) })}
-            className="w-full"
-          />
-        </label>
-        <label className="block text-sm text-neutral-700 dark:text-neutral-300">
-          R (read quorum): {state.r}
-          <input
-            type="range"
-            min={1}
-            max={state.n}
-            step={1}
-            value={state.r}
-            onChange={(e) => dispatch({ type: "setR", r: Number(e.target.value) })}
-            className="w-full"
-          />
-        </label>
+        {/* Slider props are a discriminated union (single vs. range), so
+            TS can't infer inline callback param types — annotate explicitly. */}
+        <Slider
+          label="N (total nodes)"
+          value={state.n}
+          onChange={(value: number) => dispatch({ type: "setN", n: value })}
+          min={MIN_N}
+          max={MAX_N}
+          step={1}
+          valueDisplay="text"
+        />
+        <Slider
+          label="W (write quorum)"
+          value={state.w}
+          onChange={(value: number) => dispatch({ type: "setW", w: value })}
+          min={1}
+          max={state.n}
+          step={1}
+          valueDisplay="text"
+        />
+        <Slider
+          label="R (read quorum)"
+          value={state.r}
+          onChange={(value: number) => dispatch({ type: "setR", r: value })}
+          min={1}
+          max={state.n}
+          step={1}
+          valueDisplay="text"
+        />
       </div>
 
-      <p className="text-xs text-neutral-600 dark:text-neutral-400">
+      <p className="text-xs text-secondary">
         W + R = {state.w + state.r}, N = {state.n} — this configuration is{" "}
-        <span className={guaranteed ? "text-green-700 dark:text-green-400 font-medium" : "text-amber-700 dark:text-amber-400 font-medium"}>
+        <span className={guaranteed ? "text-success font-medium" : "text-warning font-medium"}>
           {guaranteed ? "guaranteed to overlap" : "not guaranteed to overlap"}
         </span>{" "}
         (W + R {guaranteed ? ">" : "≤"} N).
@@ -202,22 +188,20 @@ export function QuorumSimulator() {
             Write acknowledgments ({state.writeAcks.length} of {state.w} selected)
           </p>
           <div className="flex gap-2">
-            <button
-              type="button"
+            <Button
+              label="Randomize"
+              variant="secondary"
+              size="sm"
               onClick={() =>
                 dispatch({ type: "setWriteAcks", ids: pickRandomNodes(nodeIds, state.w) })
               }
-              className="px-2 py-1 text-xs border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-            >
-              Randomize
-            </button>
-            <button
-              type="button"
+            />
+            <Button
+              label="Clear"
+              variant="secondary"
+              size="sm"
               onClick={() => dispatch({ type: "setWriteAcks", ids: [] })}
-              className="px-2 py-1 text-xs border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-            >
-              Clear
-            </button>
+            />
           </div>
         </div>
         <NodeToggleGrid
@@ -225,7 +209,6 @@ export function QuorumSimulator() {
           selected={state.writeAcks}
           onToggle={(id) => dispatch({ type: "toggleWriteAck", id })}
           selectedLabel={() => "acknowledged the write"}
-          colorClass="border-orange-600 dark:border-orange-500 bg-orange-50 dark:bg-orange-950 text-orange-700 dark:text-orange-400"
         />
       </div>
 
@@ -235,22 +218,20 @@ export function QuorumSimulator() {
             Read query set ({state.readQueries.length} of {state.r} selected)
           </p>
           <div className="flex gap-2">
-            <button
-              type="button"
+            <Button
+              label="Randomize"
+              variant="secondary"
+              size="sm"
               onClick={() =>
                 dispatch({ type: "setReadQueries", ids: pickRandomNodes(nodeIds, state.r) })
               }
-              className="px-2 py-1 text-xs border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-            >
-              Randomize
-            </button>
-            <button
-              type="button"
+            />
+            <Button
+              label="Clear"
+              variant="secondary"
+              size="sm"
               onClick={() => dispatch({ type: "setReadQueries", ids: [] })}
-              className="px-2 py-1 text-xs border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300"
-            >
-              Clear
-            </button>
+            />
           </div>
         </div>
         <NodeToggleGrid
@@ -258,17 +239,16 @@ export function QuorumSimulator() {
           selected={state.readQueries}
           onToggle={(id) => dispatch({ type: "toggleReadQuery", id })}
           selectedLabel={() => "queried by the read"}
-          colorClass="border-blue-600 dark:border-blue-500 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-400"
         />
       </div>
 
       <div
         className={`rounded p-3 text-sm ${
           overlaps === null
-            ? "bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400"
+            ? "bg-muted text-secondary"
             : overlaps
-              ? "bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-400"
-              : "bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-400"
+              ? "bg-success-muted text-success"
+              : "bg-error-muted text-error"
         }`}
         aria-live="polite"
         aria-atomic="true"

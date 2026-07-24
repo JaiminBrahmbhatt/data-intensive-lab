@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useState } from "react";
+import { Button, Card, type CardVariant } from "@astryxdesign/core";
 import { map, shuffle, reduce } from "./mapreduce-logic";
 
 // A small internal analytics dashboard's access log: which route each
@@ -52,9 +53,11 @@ function vizReducer(state: VizState, action: VizAction): VizState {
 
 function AnimatedCard({
   children,
+  variant = "default",
   className = "",
 }: {
   children: React.ReactNode;
+  variant?: CardVariant;
   className?: string;
 }) {
   const [entered, setEntered] = useState(false);
@@ -63,19 +66,23 @@ function AnimatedCard({
   // the browser has something to transition from. Client-only by nature of
   // useEffect, so it never affects the server-rendered markup; dispatched
   // twice under StrictMode is harmless since setEntered(true) is idempotent.
+  // This is pure state + className toggling — no ref/DOM manipulation — so
+  // it works unchanged regardless of what root element Card renders.
   useEffect(() => {
     const id = requestAnimationFrame(() => setEntered(true));
     return () => cancelAnimationFrame(id);
   }, []);
 
   return (
-    <div
-      className={`rounded border px-2 py-1 text-xs font-mono transition-all duration-300 ease-out ${
+    <Card
+      variant={variant}
+      padding={1}
+      className={`text-xs font-mono transition-all duration-300 ease-out ${
         entered ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-1"
       } ${className}`}
     >
       {children}
-    </div>
+    </Card>
   );
 }
 
@@ -94,13 +101,13 @@ function StageColumn({
     <div
       className={`flex-1 min-w-0 rounded border p-3 space-y-2 transition-colors ${
         active
-          ? "border-orange-500 dark:border-orange-400 bg-orange-50/50 dark:bg-orange-950/30"
-          : "border-neutral-300 dark:border-neutral-700"
+          ? "border-[color:var(--color-accent)] bg-[color:var(--color-accent-muted)]"
+          : "border-[color:var(--color-border-default)]"
       }`}
     >
       <div>
         <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">{description}</p>
+        <p className="text-xs text-secondary">{description}</p>
       </div>
       <div className="flex flex-wrap gap-1.5 min-h-[2rem]">{children}</div>
     </div>
@@ -123,41 +130,33 @@ export function MapReduceVisualizer() {
   const currentNarration = started ? NARRATIONS[STAGE_LABELS[state.stepIndex]] : NARRATIONS.idle;
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
       <div>
         <p className="text-sm font-medium mb-1">Input log lines ({LOG_LINES.length})</p>
-        <p className="text-xs font-mono text-neutral-600 dark:text-neutral-400 break-all">
+        <p className="text-xs font-mono text-secondary break-all">
           {LOG_LINES.join("  ")}
         </p>
       </div>
 
       <div className="flex items-center gap-2">
-        <button
-          type="button"
+        <Button
+          label="Step back one phase"
+          variant="secondary"
           onClick={() => dispatch({ type: "back" })}
-          disabled={!started}
-          aria-label="Step back one phase"
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm disabled:opacity-30"
+          isDisabled={!started}
         >
           ← Back
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          label="Step forward one phase"
+          variant="primary"
           onClick={() => dispatch({ type: "step" })}
-          disabled={atEnd}
-          aria-label="Step forward one phase"
-          className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm disabled:opacity-40"
+          isDisabled={atEnd}
         >
           Step →
-        </button>
-        <button
-          type="button"
-          onClick={() => dispatch({ type: "reset" })}
-          className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-        >
-          Reset
-        </button>
-        <span className="text-xs text-neutral-500 dark:text-neutral-500">
+        </Button>
+        <Button label="Reset" variant="secondary" onClick={() => dispatch({ type: "reset" })} />
+        <span className="text-xs text-secondary">
           {started ? `Phase ${state.stepIndex + 1} of ${STAGE_LABELS.length}` : "Not started"}
         </span>
       </div>
@@ -176,13 +175,14 @@ export function MapReduceVisualizer() {
             ? mapped.map(([url, one], i) => (
                 <AnimatedCard
                   key={`map-${i}`}
-                  className="border-blue-400 dark:border-blue-600 text-blue-800 dark:text-blue-300"
+                  variant="blue"
+                  className="border border-[color:var(--color-border-blue)] text-[color:var(--color-text-blue)]"
                 >
                   ({url}, {one})
                 </AnimatedCard>
               ))
             : (
-                <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">
+                <span className="text-xs text-secondary italic">
                   Waiting for the Map phase.
                 </span>
               )}
@@ -197,13 +197,14 @@ export function MapReduceVisualizer() {
             ? Object.entries(grouped).map(([url, values]) => (
                 <AnimatedCard
                   key={`shuffle-${url}`}
-                  className="border-purple-400 dark:border-purple-600 text-purple-800 dark:text-purple-300"
+                  variant="purple"
+                  className="border border-[color:var(--color-border-purple)] text-[color:var(--color-text-purple)]"
                 >
                   {url}: [{values.join(", ")}]
                 </AnimatedCard>
               ))
             : (
-                <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">
+                <span className="text-xs text-secondary italic">
                   Waiting for the Shuffle phase.
                 </span>
               )}
@@ -218,13 +219,14 @@ export function MapReduceVisualizer() {
             ? Object.entries(summed).map(([url, count]) => (
                 <AnimatedCard
                   key={`reduce-${url}`}
-                  className="border-green-400 dark:border-green-600 text-green-800 dark:text-green-300"
+                  variant="green"
+                  className="border border-[color:var(--color-border-green)] text-[color:var(--color-text-green)]"
                 >
                   {url} → {count}
                 </AnimatedCard>
               ))
             : (
-                <span className="text-xs text-neutral-400 dark:text-neutral-600 italic">
+                <span className="text-xs text-secondary italic">
                   Waiting for the Reduce phase.
                 </span>
               )}

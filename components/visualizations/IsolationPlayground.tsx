@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
+import { RadioList, RadioListItem, Button } from "@astryxdesign/core";
 import {
   IsolationLevel,
   TxStep,
@@ -188,74 +189,56 @@ export function IsolationPlayground() {
     state.level === "serializable" && conflictShapePresent && !anomalyOccurred;
 
   return (
-    <div className="space-y-6 border border-neutral-300 dark:border-neutral-700 rounded p-6">
-      <fieldset className="space-y-2">
-        <legend className="text-xs text-neutral-600 dark:text-neutral-400 mb-1">
-          Scenario
-        </legend>
-        <div className="flex flex-col gap-1">
-          {SCENARIOS.map((s) => (
-            <label key={s.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="scenario"
-                checked={state.scenarioId === s.id}
-                onChange={() => dispatch({ type: "selectScenario", id: s.id })}
-              />
-              {s.label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+    <div className="space-y-6 border border-[color:var(--color-border-default)] rounded p-6">
+      <RadioList
+        label="Scenario"
+        value={state.scenarioId}
+        onChange={(value) => dispatch({ type: "selectScenario", id: value as ScenarioId })}
+      >
+        {SCENARIOS.map((s) => (
+          <RadioListItem key={s.id} label={s.label} value={s.id} />
+        ))}
+      </RadioList>
 
-      <fieldset className="space-y-2 border-t border-neutral-200 dark:border-neutral-800 pt-4">
-        <legend className="text-xs text-neutral-600 dark:text-neutral-400 mb-1">
-          Isolation level
-        </legend>
-        <div className="flex flex-wrap gap-4">
+      <div className="border-t border-[color:var(--color-border-default)] pt-4">
+        <RadioList
+          label="Isolation level"
+          orientation="horizontal"
+          value={state.level}
+          onChange={(value) => dispatch({ type: "selectLevel", level: value as IsolationLevel })}
+        >
           {LEVELS.map((l) => (
-            <label key={l.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="level"
-                checked={state.level === l.id}
-                onChange={() => dispatch({ type: "selectLevel", level: l.id })}
-              />
-              {l.label}
-            </label>
+            <RadioListItem key={l.id} label={l.label} value={l.id} />
           ))}
-        </div>
-      </fieldset>
+        </RadioList>
+      </div>
 
-      <div className="border-t border-neutral-200 dark:border-neutral-800 pt-4 space-y-3">
-        <p className="text-xs text-neutral-600 dark:text-neutral-400 italic">
+      <div className="border-t border-[color:var(--color-border-default)] pt-4 space-y-3">
+        <p className="text-xs text-secondary italic">
           Invariant: {scenario.invariant}
         </p>
 
         <div className="flex items-center gap-2">
-          <button
+          <Button
+            label="Back"
+            variant="secondary"
+            icon={<span aria-hidden="true">←</span>}
             onClick={() => dispatch({ type: "back" })}
-            disabled={!started}
-            aria-label="Step back"
-            className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm disabled:opacity-30"
-          >
-            ← Back
-          </button>
-          <button
+            isDisabled={!started}
+          />
+          <Button
+            label="Step"
+            variant="primary"
+            endContent={<span aria-hidden="true">→</span>}
             onClick={() => dispatch({ type: "step" })}
-            disabled={atEnd}
-            aria-label="Step forward"
-            className="px-3 py-1 bg-orange-600 dark:bg-orange-500 rounded text-white hover:bg-orange-700 dark:hover:bg-orange-600 text-sm disabled:opacity-40"
-          >
-            Step →
-          </button>
-          <button
+            isDisabled={atEnd}
+          />
+          <Button
+            label="Reset"
+            variant="secondary"
             onClick={() => dispatch({ type: "reset" })}
-            className="px-3 py-1 border border-neutral-400 dark:border-neutral-600 rounded text-neutral-700 dark:text-neutral-300 text-sm"
-          >
-            Reset
-          </button>
-          <span className="text-xs text-neutral-500 dark:text-neutral-500">
+          />
+          <span className="text-xs text-secondary">
             {started
               ? `Step ${state.stepIndex + 1} of ${scenario.steps.length}`
               : "Not started"}
@@ -265,7 +248,7 @@ export function IsolationPlayground() {
         <p className="text-sm min-h-[2.5rem]" aria-live="polite" aria-atomic="true">
           {started ? (
             <>
-              <span className="font-mono text-xs mr-2 text-neutral-500 dark:text-neutral-500">
+              <span className="font-mono text-xs mr-2 text-secondary">
                 {scenario.steps[state.stepIndex].tx}
               </span>
               {scenario.narrations[state.stepIndex]}
@@ -282,14 +265,14 @@ export function IsolationPlayground() {
           return (
             <div
               key={tx}
-              className="border border-neutral-300 dark:border-neutral-700 rounded p-3 space-y-2"
+              className="border border-[color:var(--color-border-default)] rounded p-3 space-y-2"
             >
               <p className="font-medium text-sm">What {tx} sees</p>
               <table className="text-xs w-full border-collapse">
                 <tbody>
                   {scenario.keysOfInterest.map(({ key, label }) => (
-                    <tr key={key} className="border-t border-neutral-200 dark:border-neutral-800">
-                      <td className="py-1 pr-2 text-neutral-600 dark:text-neutral-400">
+                    <tr key={key} className="border-t border-[color:var(--color-border-default)]">
+                      <td className="py-1 pr-2 text-secondary">
                         {label}
                       </td>
                       <td className="py-1 font-mono text-right">
@@ -307,10 +290,10 @@ export function IsolationPlayground() {
       <div
         className={`rounded p-3 text-sm ${
           !started
-            ? "bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400"
+            ? "bg-muted text-secondary"
             : anomalyOccurred
-              ? "bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-400"
-              : "bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-400"
+              ? "bg-error-muted text-error"
+              : "bg-success-muted text-success"
         }`}
         aria-live="polite"
         aria-atomic="true"

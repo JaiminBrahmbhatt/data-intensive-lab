@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getChapterBySlug, chapters } from "@/content/chapters";
+import { ChapterShell } from "@/components/layout/ChapterShell";
 
 export function generateStaticParams() {
   return chapters.map((c) => ({ slug: c.slug }));
@@ -19,11 +20,13 @@ export default async function ChapterPage({
   );
 
   return (
-    <article className="prose dark:prose-invert max-w-3xl mx-auto py-12">
-      <h1>
-        Chapter {chapter.number}: {chapter.title}
-      </h1>
-      <ChapterContent />
-    </article>
+    <ChapterShell>
+      <article className="prose dark:prose-invert max-w-3xl mx-auto py-12">
+        <h1>
+          Chapter {chapter.number}: {chapter.title}
+        </h1>
+        <ChapterContent />
+      </article>
+    </ChapterShell>
   );
 }
